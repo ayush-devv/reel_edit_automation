@@ -39,19 +39,19 @@ Evidence from the gold reels: of 15 "cut inside a word" flags, about 8 came from
 
 **Design: `reel/boundaries.py`, the single source of truth.**
 
-- **Level envelope.** Per clip, 10 ms RMS in dBFS from `perception/audio/<clip>.wav` (16 kHz mono), written once to `perception/levels/<clip>.npy`, with `perception/levels.json` holding `hop_ms=10`, `speech_db` (median level of voice-activity frames) and `floor_db` (10th percentile). The envelope is computed in the perception stage, so its hash covers it.
-- **Definitions** (all thresholds in one place, calibrated in step 1c):
+- **Level envelope.** Per clip, 10 ms RMS in dBFS from `perception/audio/<clip>.wav` (16 kHz mono), cached beside the audio as `perception/levels/<clip>.npy`, with `perception/levels.json` holding `hop_ms=10` and, per clip, `speech_db` (median level of voice-activity frames), `floor_db` (10th percentile) and the fingerprints of the audio file and of the clip's voice activity. It is **not** a perception-stage output (that would re-run ASR, faces and OCR on every project): `boundaries.load_levels` builds it lazily the first time it is needed and rebuilds it when a fingerprint differs. The compile stage builds the cache before hashing and its input hash includes `levels.json`'s content, so a changed envelope recompiles.
+- **Definitions** (all thresholds in one place, `reel/boundaries.py`, calibrated in step 1c):
   - `quiet(level) = level ≤ max(floor_db + 6, speech_db − QUIET_DB)`, with `QUIET_DB` starting at 25 dB.
-  - `clean_cut(clip, t)`: the 20 ms either side of `t` are quiet.
-  - `cut_report(clip, t) → {level_db, rel_db, clean, nearest_quiet_ms}`.
-  - `snap(clip, t, lo, hi)`: the quietest run of at least 30 ms inside `[t−150 ms, t+150 ms] ∩ [lo, hi]`. It keeps a 40 ms lead-in before a loud onset (the attack of the next word) and never picks a gap shorter than 30 ms, which keeps it out of the pause before a "t" or "k" inside a word. When there is no quiet point, it returns `t` with `clean=False`.
-- **Compile.** After `_source_range`, `split_on_silence` and the camera-cut snap, every real cut edge (not continuous joins) goes through `boundaries.snap`, bounded by the neighbouring kept words. The timeline records `cut_quality` per edge, which feeds QA and the Reviewer.
+  - `clean_cut(levels, t)`: every 10 ms frame within 20 ms either side of `t` is quiet. A gap shorter than 40 ms can therefore never be clean, which keeps cuts out of the pause before a "t" or "k" inside a word.
+  - `cut_report(levels, t) → {t_us, level_db (loudest frame within ±20 ms), rel_db (vs speech_db), clean, nearest_quiet_ms (signed, within ±150 ms, else null)}`.
+  - `snap(levels, t, lo, hi)`: the best clean point inside `[t−150 ms, t+150 ms] ∩ [lo, hi]` that does not cross a speech-level frame (within 10 dB of `speech_db`). A deeper point is worth 0.05 dB per ms of movement. Points with 40 ms of quiet on both sides (a lead-in before the attack of the next word) win over points with only the ±20 ms. When there is no quiet point, it returns `t` with `clean=False`. Compile passes the frame grid and the kept side, so a cut inside sound only moves outward and never trims the kept word.
+- **Compile.** After `_source_range`, `split_on_silence`, the camera-cut snap and `continuous_join`, every real cut edge goes through `boundaries.snap`. Continuous joins and the source clip's own start and end are left alone. The bounds: never into a word that is cut away (its ASR ∩ heard extent), never into another shot of the same clip, never across a camera cut or within 250 ms of one. `compile_timeline(levels=None)` behaves as before. Per-edge quality is measured by the `cut_clean` gate on the compiled times (`qa/cuts.json` `levels`); the timeline schema is unchanged.
 - **Gates.**
   - `cut_in_word` becomes `cut_clean`: the same `clean_cut` measured on the source at every base cut, with the measured level in the detail.
   - The ASR-overlap check stays as information only. "ASR says mid-word, audio says quiet" is not a defect.
   - `cut_pop` (measured on the final mix) is unchanged.
 - **Cut check, for calibration (1c).**
-  - `reel cutcheck prepare --gold` writes 1.5 s snippets from each gold reel's final MP4: every flagged cut plus a random sample of unflagged ones, about 40 in total.
+  - `reel cutcheck prepare --projects <ids…>` writes 1.5 s snippets from each reel's final MP4 to `eval/cutcheck/<project>/<NN>.mp4`: every cut the old gate flagged plus a seeded random sample of the others, about 40 in total. It also writes `eval/cutcheck/manifest.json`.
   - A Studio page "Cut check" (reusing the listening-test components) offers three buttons: **Clipped / Click / Fine**. Answers go to `eval/cutcheck/results.json`.
   - `reel cutcheck summary` picks `QUIET_DB` for the best agreement with your answers, and reports agreement for the old gate and the new rule side by side.
 
@@ -60,7 +60,9 @@ Evidence from the gold reels: of 15 "cut inside a word" flags, about 8 came from
 - Compile moves an edge off a loud point.
 - The gate agrees with `clean_cut`.
 - The level envelope is cached and rebuilt when the audio changes.
-- A fixture replicating the k6 case (breath before speech): the new rule calls it clean, while the old gate flagged it.
+- A fixture replicating the k6 case (breath before speech), using the real envelope.
+  - At the original point (28.095 s, inside the −38 dB breath) the new rule says not clean.
+  - Snap moves the edge into the dip before "And", keeping the lead-in. There the new rule calls it clean, while the old gate still flags it.
 
 **Effort:** 1.5–2 days, plus 0.5 day for the cut-check page. **Needs:** your ~5-minute check of about 40 snippets.
 

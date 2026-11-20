@@ -12,8 +12,10 @@ import json
 from dataclasses import dataclass
 from fractions import Fraction
 
+from reel import boundaries
 from reel import timebase as tb
 from reel.assets import Indexes
+from reel.boundaries import Levels
 from reel.schemas.perception import Word, WordTable
 from reel.schemas.plan import CaptionPlan, Ease, FinishPlan, GradePlan, HookTitle, MusicPlan, SfxAnchor, StoryPlan, TransitionType
 from reel.schemas.timeline import (
@@ -171,6 +173,52 @@ def continuous_join(prev: tuple, first: list, it, clip_words: list[Word], pos: d
     if not p_in < f < first[1]:
         return prev, first
     return (p_it, p_n, p_in, f, p_w0, p_w1), [f, first[1], first[2], first[3]]
+
+
+def snap_cut_edges(spans: list[tuple], words: WordTable, clips: dict[str, ClipInfo], fps: Fraction, levels: dict[str, Levels],
+                   edges: dict[int, tuple[int, int]] | None = None, scene_cuts: dict[str, list[int]] | None = None) -> list[tuple]:
+    """Every real cut edge onto a quiet point of the source (boundaries.snap, on the frame grid). Left alone: the
+    clip's own start and end, joins continuous_join made (one shared frame), and clips without an envelope. An edge
+    never moves into a word that is cut away (its extent: where its ASR times and heard edges agree — heard edges
+    overlap the neighbours by design and would block every move), never into another shot of the same clip, never
+    across a camera cut nor so close to one that a few frames of the other angle would flash; snap itself never
+    crosses speech and never trims the word the shot keeps."""
+    edges = edges or {}
+    spans = list(spans)
+    fr = lambda f: tb.frame_to_us(f, fps)  # noqa: E731
+
+    def core(w: Word) -> tuple[int, int]:
+        hs, he = edges.get(w.i, (w.start_us, w.end_us))
+        return max(w.start_us, hs), min(w.end_us, he)
+
+    for j, (it, n, in_f, out_f, w0, w1) in enumerate(spans):
+        lv, clip = levels.get(it.clip), clips.get(it.clip)
+        if lv is None or clip is None:
+            continue
+        cw = words.clip_words(it.clip)
+        pos = {w.i: k for k, w in enumerate(cw)}
+        same = [s for k, s in enumerate(spans) if k != j and s[0].clip == it.clip]
+        kept = {i for s in same for i in range(s[4], s[5] + 1)}  # a neighbour shown in another shot bounds by that shot
+        cuts = sorted((scene_cuts or {}).get(it.clip, []))
+        last_f = tb.us_to_frame(clip.duration_us, fps, mode="floor")
+        joined_before = j > 0 and spans[j - 1][0].clip == it.clip and spans[j - 1][3] == in_f
+        joined_after = j + 1 < len(spans) and spans[j + 1][0].clip == it.clip and spans[j + 1][2] == out_f
+        if in_f > 0 and not joined_before:
+            t, k0 = fr(in_f), pos[w0]
+            lo = core(cw[k0 - 1])[1] if k0 > 0 and cw[k0 - 1].i not in kept else 0
+            lo = max([lo] + [fr(s[3]) for s in same if s[3] <= in_f] + [c for c in cuts if c <= t])
+            hi = min([fr(out_f - 1)] + [c - MIN_ANGLE_US for c in cuts if c > t])
+            t2, _ok = boundaries.snap(lv, t, lo, max(hi, t), fps=fps, keep="after")
+            in_f = tb.us_to_frame(t2, fps)
+        if out_f < last_f and not joined_after:
+            t, k1 = fr(out_f), pos[w1]
+            hi = core(cw[k1 + 1])[0] if k1 + 1 < len(cw) and cw[k1 + 1].i not in kept else clip.duration_us
+            hi = min([hi, fr(last_f)] + [fr(s[2]) for s in same if s[2] >= out_f] + [c for c in cuts if c >= t])
+            lo = max([fr(in_f + 1)] + [c + MIN_ANGLE_US for c in cuts if c < t])
+            t2, _ok = boundaries.snap(lv, t, min(lo, t), hi, fps=fps, keep="before")
+            out_f = tb.us_to_frame(t2, fps)
+        spans[j] = (it, n, in_f, out_f, w0, w1)
+    return spans
 
 
 def _source_range(item_words: list[Word], clip_words: list[Word], clip: ClipInfo,
@@ -472,8 +520,10 @@ def compile_timeline(
     brand_logo: str | None = None,
     vad: dict[str, list[list[int]]] | None = None,
     scene_cuts: dict[str, list[int]] | None = None,
+    levels: dict[str, Levels] | None = None,
 ) -> Timeline:
-    """Brand kit (family lock + tokens) overrides the Editor's caption choices (ADR-0017)."""
+    """Brand kit (family lock + tokens) overrides the Editor's caption choices (ADR-0017). `levels` (per-clip sound
+    level envelopes, reel.boundaries) move every real cut edge onto a quiet point; None keeps the edges as computed."""
     finish = finish or empty_finish()
     by = words.by_index()
     assets: dict[str, Asset] = {c.id: Asset(id=c.id, kind=AssetKind.video, uri=c.uri, duration_us=c.duration_us) for c in clips.values()}
@@ -512,6 +562,8 @@ def compile_timeline(
         if spans:
             spans[-1], shots[0] = continuous_join(spans[-1], shots[0], it, cw, pos, edges, max_pause_us, fps, plain)
         spans += [(it, n, a, b, w0, w1) for n, (a, b, w0, w1) in enumerate(shots)]
+    if levels:
+        spans = snap_cut_edges(spans, words, clips, fps, levels, edges, scene_cuts)
     # validator: non-speech items only, 0.25–4×; a ramp uses its average rate for the length and word mapping
     rate = {sp.item: 1.0 / ramp_factor(sp.rate, sp.ramp_to) for sp in finish.speeds}
     ramp = {sp.item: (sp.rate, sp.ramp_to) for sp in finish.speeds if sp.ramp_to}

@@ -90,7 +90,7 @@ QA_GATES = {
     "frame_count": "block", "loudness": "block", "proof_words": "block", "brief": "block",
     "dead_air": "warn", "frozen": "warn", "black": "warn", "caption_contrast": "warn", "caption_over_face": "warn",
     "safe_zone": "warn", "reading_speed": "warn", "face_cut": "warn",
-    "cut_pop": "warn", "cut_flash": "warn", "cut_in_word": "warn", "duration_match": "warn",
+    "cut_pop": "warn", "cut_flash": "warn", "cut_clean": "warn", "duration_match": "warn",  # cut_clean replaced cut_in_word (P0 item 1)
     "numbers": "warn",  # on-screen numbers vs speech (reel.numbers); the plan check already sends clear mismatches back
     "pace": "warn", "static_stretch": "warn",  # G2.1: judged only against the project's reference reel
     "broll_repeat": "warn",  # G2.3: the same or a near-identical cutaway twice

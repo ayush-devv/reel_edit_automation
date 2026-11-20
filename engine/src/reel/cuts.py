@@ -10,9 +10,14 @@ the waveform of that audio window, with the cut marked in red; plus strips of th
                   stands POP_DB above the 99.9th percentile of the surrounding ±300 ms
   cut_flash       one frame at a cut that differs strongly from both neighbours (a white/black
                   flash, or a stray frame of another shot between two stable shots)
-  cut_in_word     a cut that lands inside a spoken word: checked on the source clock against
-                  the heard word edges (perception/edges.json, else ASR times), base clips only
+  cut_clean       a base cut (and the reel's first and last frame) where the source sound is not
+                  quiet within ±20 ms (reel.boundaries: the one sound-level rule compile also cuts by);
+                  every base cut records the measured level of both sides in qa/cuts.json `levels`
   duration_match  container / video / audio durations of the deliverable vs the timeline
+
+The old "cut inside a word" check (ASR word times ∩ heard edges) is kept in qa/cuts.json as
+information only (`in_word`): ASR times stretch over pauses and breaths, so "ASR says mid-word,
+audio says quiet" is not a defect.
 
 Intended events are not defects: SFX at a cut skip the pop check; transitions, flash events,
 footage effects and full-screen cards near a cut skip the flash check.
@@ -29,7 +34,7 @@ from pathlib import Path
 
 import numpy as np
 
-from reel import config, qa, sheets, tools
+from reel import boundaries, config, qa, sheets, tools
 from reel import timebase as tb
 from reel.schemas.perception import WordTable
 from reel.schemas.timeline import Timeline, VideoClip
@@ -216,6 +221,21 @@ def words_cut(clip: VideoClip, side: str, words_by_clip: dict, edges: dict, fps:
     return hits
 
 
+def side_level(clip: VideoClip, side: str, levels: dict) -> dict | None:
+    """The sound-level evidence at one edge of a base clip, measured on its source (None: no envelope for it)."""
+    lv = levels.get(clip.asset)
+    if lv is None:
+        return None
+    return {"clip": clip.asset, **boundaries.cut_report(lv, clip.src_out_us if side == "out" else clip.src_in_us)}
+
+
+def continuous(a: VideoClip, b: VideoClip) -> bool:
+    """b's sound picks up exactly where a's stopped (compile.continuous_join): one take, no audible cut."""
+    from reel.render import continuous_joins
+
+    return continuous_joins([a, b]) == {1}
+
+
 def duration_check(tl: Timeline, final: Path) -> dict:
     """Container and stream durations vs the timeline (render.verify's tolerances: video ±1 frame,
     audio ±1 frame + 30 ms of AAC priming/padding)."""
@@ -323,8 +343,9 @@ def _summary(c: dict) -> list[str]:
         bits.append(f"POP +{c['pop']['db']:.0f} dB")
     if c.get("flash", {}).get("flash"):
         bits.append("FLASH FRAME")
-    if c.get("in_word"):
-        bits.append("IN WORD " + ", ".join(f"“{w['text']}”" for w in c["in_word"]))
+    for side, lv in (c.get("levels") or {}).items():
+        if c.get("cut_clean") is False and lv and not lv["clean"]:
+            bits.append(f"SOUND AT {'END' if side == 'out' else 'START'} {lv['level_db']:.0f} dB ({lv['rel_db']:+.0f} vs speech)")
     return bits
 
 
@@ -333,7 +354,9 @@ def suspicion(c: dict) -> float:
     pop, flash = c.get("pop") or {}, c.get("flash") or {}
     s += (3.0 if pop.get("pop") else 0.0) + max(0.0, pop.get("db", 0.0)) / POP_DB
     s += (3.0 if flash.get("flash") else 0.0) + min(1.0, flash.get("mad", 0.0) / FLASH_MAD) * 0.5
-    s += 2.0 * len(c.get("in_word") or [])
+    if c.get("cut_clean") is False:
+        s += 2.0 * sum(1 for lv in (c.get("levels") or {}).values() if lv and not lv["clean"])
+    s += 0.25 * len(c.get("in_word") or [])  # ASR overlap: information, a weak hint only
     return round(s, 3)
 
 
@@ -350,6 +373,7 @@ def check(ws, tl: Timeline, words: WordTable | None, edges: dict | None = None, 
     for w in (words.words if words else []):
         words_by_clip.setdefault(w.clip, []).append(w)
     clips = {c.id: c for c in tl.video}
+    levels = boundaries.load_all(ws.root, sorted({c.asset for c in tl.video if c.id.startswith("v_")}))
     cuts = cut_points(tl)
 
     # one decode for every strip tile and flash window, one for the audio
@@ -370,13 +394,18 @@ def check(ws, tl: Timeline, words: WordTable | None, edges: dict | None = None, 
         vis, aud = intended(tl, f, fps)
         pop = pop_measure(audio, t) if not aud else None
         flash = flash_measure(gray, f) if not vis else None
-        in_word = []
+        in_word, lv_sides, cont, clean = [], None, False, None
         if c["out_clip"]:
-            in_word += words_cut(clips[c["out_clip"]], "out", words_by_clip, edges, fps)
-            in_word += words_cut(clips[c["in_clip"]], "in", words_by_clip, edges, fps)
+            a, b = clips[c["out_clip"]], clips[c["in_clip"]]
+            in_word += words_cut(a, "out", words_by_clip, edges, fps)
+            in_word += words_cut(b, "in", words_by_clip, edges, fps)
+            lv_sides = {"out": side_level(a, "out", levels), "in": side_level(b, "in", levels)}
+            cont = continuous(a, b)
+            measured = [x for x in lv_sides.values() if x is not None]
+            clean = True if cont else (all(x["clean"] for x in measured) if measured else None)
         entry = {"n": n, "f": f, "t": round(t, 3), "tc": qa.tc(f, fps), "kinds": c["kinds"], "label": " · ".join(c["label"]),
                  "intended": vis + aud, "pop": pop or {}, "flash": flash or {}, "in_word": in_word,
-                 "strip": f"qa/cuts/cut_{n:03d}.png"}
+                 "levels": lv_sides, "continuous": cont, "cut_clean": clean, "strip": f"qa/cuts/cut_{n:03d}.png"}
         entry["suspicion"] = suspicion(entry)
         tiles = [rgb.get(k) for k in c["tiles"]]
         tw = TILE_W
@@ -402,17 +431,21 @@ def check(ws, tl: Timeline, words: WordTable | None, edges: dict | None = None, 
         width = TILES * TILE_W + (TILES - 1) * GAP
         img = compose(tiles, waveform(final, a0, a1, width), marker=False)
         in_word = words_cut(clip, side, words_by_clip, edges, fps) if clip else []
+        lv = side_level(clip, side, levels) if clip else None
+        loud = bool(lv and not lv["clean"])
         rel = f"qa/cuts/{name}.png"
         header = (f"{'first' if name == 'head' else 'last'} {EDGE_S:.0f} s ({qa.tc(frames[0], fps)}–{qa.tc(frames[-1] + 1, fps)})"
-                  + (f"  —  {'starts' if name == 'head' else 'ends'} inside “{in_word[0]['text']}”" if in_word else ""))
+                  + (f"  —  {'starts' if name == 'head' else 'ends'} on sound ({lv['level_db']:.0f} dB)" if loud else ""))
         th = next((x.shape[0] for x in tiles if x is not None), int(TILE_W * 16 / 9))
-        write_png(img, ws.root / rel, header, _tile_labels(frames, 0, fps, TILE_W, th, False), bool(in_word))
-        edges_report[name] = {"strip": rel, "in_word": in_word}
+        write_png(img, ws.root / rel, header, _tile_labels(frames, 0, fps, TILE_W, th, False), loud)
+        edges_report[name] = {"strip": rel, "in_word": in_word, "levels": lv}
 
     duration = duration_check(tl, final)
     report = {"cuts": report_cuts, **edges_report, "duration": duration, "audio": bool(len(audio)),
               "thresholds": {"pop_db": POP_DB, "pop_min": POP_MIN, "pop_window_ms": POP_WIN_S * 1000, "flash_mad": FLASH_MAD,
-                             "flash_luma": FLASH_LUMA, "word_tol_ms": round(1000 / float(fps) + WORD_TOL_US / 1000, 1)}}
+                             "flash_luma": FLASH_LUMA, "word_tol_ms": round(1000 / float(fps) + WORD_TOL_US / 1000, 1),
+                             "levels": boundaries.thresholds()},
+              "levels_measured": sorted(levels)}
     report["review_strips"] = review_strips(report)
     atomic_write_json(ws.path("qa", "cuts.json"), report)
     return gates(report), report
@@ -429,8 +462,10 @@ def gates(report: dict) -> list[qa.GateResult]:
     cuts = report["cuts"]
     pops = [c for c in cuts if c["pop"].get("pop")]
     flashes = [c for c in cuts if c["flash"].get("flash")]
-    in_word = [(c["tc"], w) for c in cuts for w in c["in_word"]]
-    in_word += [("0:00.00" if k == "head" else "end", w) for k in ("head", "tail") for w in report.get(k, {}).get("in_word", [])]
+    loud = [(c["tc"], side, lv) for c in cuts if c.get("cut_clean") is False for side, lv in c["levels"].items() if lv and not lv["clean"]]
+    loud += [("0:00.00" if k == "head" else "end", "in" if k == "head" else "out", lv) for k in ("head", "tail")
+             for lv in [report.get(k, {}).get("levels")] if lv and not lv["clean"]]
+    unmeasured = [c["tc"] for c in cuts if c.get("levels") is not None and c.get("cut_clean") is None]
     worst_db = max((c["pop"].get("db", -99.0) for c in cuts if c["pop"]), default=None)
     dur = report["duration"]
     n = len(cuts)
@@ -446,12 +481,20 @@ def gates(report: dict) -> list[qa.GateResult]:
                       if flashes else f"no flash frames at {n} cut(s)",
                       fix_hint="Remove the one-frame leftover at the cut (the shot boundary is off by a frame).",
                       measured={"flashes": [{"tc": c["tc"], **c["flash"]} for c in flashes]}),
-        qa.GateResult("cut_in_word", not in_word, at=[tc for tc, _ in in_word], fixable=True,
-                      detail=(f"{len(in_word)} cut(s) inside a word: " + "; ".join(
-                          f"{tc} {'end of' if w['side'] == 'out' else 'start of'} {w['clip']} cuts “{w['text']}” {w['into_ms']} ms in, {w['left_ms']} ms left"
-                          for tc, w in in_word)) if in_word else "every cut lands between words",
-                      fix_hint="Move the item boundary to a word edge: end the line after the whole word, or start the next line at a word start.",
-                      measured={"words": [{"tc": tc, **w} for tc, w in in_word]}),
+        qa.GateResult("cut_clean", not loud, at=list(dict.fromkeys(tc for tc, _s, _l in loud)), fixable=True,
+                      detail=(f"{len(loud)} cut edge(s) on sound: " + "; ".join(
+                          f"{tc} {'end of the outgoing shot' if s == 'out' else 'start of the incoming shot'} ({lv['clip']} "
+                          f"{lv['t_us'] / 1e6:.3f} s) at {lv['level_db']:.0f} dB, {-lv['rel_db']:.0f} dB under speech — "
+                          + (f"quiet {abs(lv['nearest_quiet_ms'])} ms {'later' if lv['nearest_quiet_ms'] > 0 else 'earlier'}"
+                             if lv["nearest_quiet_ms"] is not None else "no quiet point within 150 ms (the words run together)")
+                          for tc, s, lv in loud)) if loud else
+                      f"every measured cut is on quiet sound (≥ {boundaries.QUIET_DB:.0f} dB under speech or at the noise floor)"
+                      + (f"; not measured (no perception audio): {', '.join(unmeasured)}" if unmeasured else ""),
+                      fix_hint="Compile already moved each edge to the nearest quiet point it could reach; what is left needs a "
+                               "story change: start or end the line where the speaker pauses, or keep the run-together words in one line.",
+                      measured={"quiet_db": boundaries.QUIET_DB, "edges": [{"tc": tc, "side": s, **lv} for tc, s, lv in loud],
+                                "not_measured": unmeasured,
+                                "asr_in_word": sum(len(c["in_word"]) for c in cuts)}),
         qa.GateResult("duration_match", not dur["problems"], detail="; ".join(dur["problems"]) or
                       f"container/video/audio match the timeline ({dur['durations_s']['timeline']:.3f} s)", measured=dur["durations_s"]),
     ]
