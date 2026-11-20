@@ -11,10 +11,12 @@ import json
 import logging
 import time
 import traceback
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
+from reel import slots
 from reel.workspace import Workspace, atomic_write_json
 
 log = logging.getLogger(__name__)
@@ -60,12 +62,24 @@ def _is_done(ctx: StageContext, stage: Stage, entry: dict, input_hash: str) -> b
         return False
 
 
+def _waiting(ws: Workspace, state: dict, name: str, ih: str):
+    """Shown while every heavy slot is taken: the stage reads as running with `meta.waiting_for` (Studio shows meta)."""
+    def on_wait(holder: dict) -> None:
+        who = holder.get("label") or (f"pid {holder['pid']}" if holder.get("pid") else "another job")
+        log.info("%s: waiting for the render slot (held by %s)", name, who)
+        state["stages"][name] = {"status": "running", "input_hash": ih, "started": time.time(),
+                                 "meta": {"waiting_for": "render slot", "held_by": who}}
+        save_state(ws, state)
+    return on_wait
+
+
 def run_pipeline(ws: Workspace, stages: list[Stage], *, options: dict | None = None, force: set[str] | None = None) -> dict:
     """Run stages in order under the workspace lock. Returns the final state."""
     force = force or set()
     ctx = StageContext(ws=ws, options=options or {})
-    with ws.lock():
+    with ws.lock(), ExitStack() as heavy:  # `heavy` holds the render slot across consecutive heavy stages
         state = load_state(ws)
+        holding = False
         for stage in stages:
             entry = state["stages"].get(stage.name, {})
             # computed after upstream stages ran: every input hash covers the upstream outputs it
@@ -75,11 +89,20 @@ def run_pipeline(ws: Workspace, stages: list[Stage], *, options: dict | None = N
             if stage.name not in force and _is_done(ctx, stage, entry, ih):
                 log.info("skip %s (up to date)", stage.name)
                 continue
+            waited = 0.0
+            if stage.name in slots.HEAVY_STAGES and not holding:
+                slot = heavy.enter_context(slots.heavy_slot(label=f"{ws.root.name}:{stage.name}", on_wait=_waiting(ws, state, stage.name, ih)))
+                holding, waited = True, (slot.waited_s if slot else 0.0)
+            elif stage.name not in slots.HEAVY_STAGES and holding:
+                heavy.close()  # perception / Claude / QA work: free the slot for another job's render
+                holding = False
             log.info("run %s", stage.name)
             state["stages"][stage.name] = {"status": "running", "input_hash": ih, "started": time.time()}
             save_state(ws, state)
             try:
                 meta = stage.run(ctx) or {}
+                if waited >= 0.5:
+                    meta = {**meta, "slot_wait_s": round(waited, 1)}
                 if not all(p.exists() for p in stage.outputs(ctx)):
                     missing = [str(p) for p in stage.outputs(ctx) if not p.exists()]
                     raise RuntimeError(f"{stage.name} finished without outputs: {missing}")

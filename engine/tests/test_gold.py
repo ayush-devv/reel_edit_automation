@@ -92,6 +92,7 @@ def test_self_gold_eval_scores_high(tmp_path, monkeypatch):
     subprocess.run(["say", "-o", str(aiff), SCRIPT], check=True)
     tools.ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc2=size=720x1280:rate=30", "-i", str(aiff), "-shortest", "-c:v", "libx264",
                   "-preset", "veryfast", "-pix_fmt", "yuv420p", "-c:a", "aac", str(gold_dir / "raw" / "talk.mp4")])
+    (gold_dir / "source.json").write_text(json.dumps({"language": "en"}))  # the manifest requires a language per reel
     monkeypatch.setattr(harness, "GOLD_DIR", tmp_path / "samples" / "gold")
     monkeypatch.setattr(harness, "MANIFEST", tmp_path / "eval" / "manifest.yaml")
     monkeypatch.setattr(harness, "SCOREBOARD", tmp_path / "eval" / "scoreboard.jsonl")

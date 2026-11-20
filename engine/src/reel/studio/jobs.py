@@ -7,6 +7,9 @@
 - One job per project (or per global slot: `_lab`, `_library`) at a time: a second one is a conflict (409).
 - Queued and running jobs are persisted to projects/.studio_queue.json and picked up again after a restart.
 - The launcher is injectable: tests never spawn processes.
+- Render slot (reel.slots): jobs run side by side, but only one at a time (`$REEL_HEAVY_SLOTS`) runs the
+  heavy stages (render, overlay, composite, variants); the others wait there with `meta.waiting_for`
+  on that stage in their state.json, after finishing their perception and Claude stages.
 """
 
 from __future__ import annotations

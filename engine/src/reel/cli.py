@@ -1068,6 +1068,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--finish", help="finish plan JSON (default: <project>/plan/finish.json if present)")
         p.set_defaults(func=func)
 
+    __import__("reel.cli_extra", fromlist=["register"]).register(sub)  # reel style …, reel manifest
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     return args.func(args)

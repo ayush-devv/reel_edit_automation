@@ -34,6 +34,16 @@ class Brief(_Strict):
     purpose: str = "promo"  # editorial | organic | promo | paid_ad
     accept_credits: bool = True  # False: the client won't carry credits, so CC BY music/SFX are left out
     beauty: bool = False  # 3c.1: gentle skin smoothing on the speaker (opt-in; never for minors)
+    style: str | None = None  # a named house style (reel.styles: ~/.config/reel/styles/ or knowledge/styles/)
+
+    @field_validator("style")
+    @classmethod
+    def _style(cls, v: str | None) -> str | None:
+        from reel.styles import NAME_RE
+
+        if v is not None and not NAME_RE.match(v):
+            raise ValueError(f"style {v!r}: a style name (lowercase letters, digits, - and _), see `reel style list`")
+        return v
 
     @field_validator("use_categories")
     @classmethod

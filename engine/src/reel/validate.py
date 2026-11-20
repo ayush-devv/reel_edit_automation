@@ -557,3 +557,107 @@ def _top_band_clashes(fin, items, order) -> list[Issue]:
             issues.append(Issue("graphics_overlap", f"graphics[{n2}]", f"{b.kind.value} and {a.kind.value} (graphics[{n1}]) share the top band at the same time.",
                                 "Give them different words, or move one to another position."))
     return issues
+
+
+# ------------------------------------------------------------------ house style (reel.styles)
+
+
+def story_seconds(story: StoryPlan, words: WordTable) -> float:
+    """Approximate reel length from the kept word ranges (before pause tightening)."""
+    by = words.by_index()
+    total = 0
+    for it in story.items:
+        a, b = by.get(it.word_start), by.get(it.word_end)
+        if a and b:
+            total += max(0, b.end_us - a.start_us)
+    return total / 1e6
+
+
+def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = None, reel_s: float | None = None) -> list[Issue]:
+    """Departures from the brief's house style. A field in `style.locked` is an error (the Editor must fix it,
+    like a brand-kit lock); any other field the style sets gives a warning. Fields the brand kit fixes are never
+    checked: brand-kit locks take precedence over the style (styles.brand_fixed / skip_tokens)."""
+    from reel import styles as styles_mod
+
+    if style is None:
+        return []
+    skip, skip_tok = styles_mod.brand_fixed(brand), styles_mod.skip_tokens(brand)
+    issues: list[Issue] = []
+
+    def bad(field: str, path: str, message: str, fix: str) -> None:
+        if field in skip:
+            return
+        locked = field in style.locked
+        issues.append(Issue("style_locked" if locked else "style_departure", path,
+                            f"House style `{style.name}`{' (locked)' if locked else ''}: {message}", fix, "error" if locked else "warning"))
+
+    def near(a: float | None, b: float | None, tol: float = 0.1) -> bool:
+        return a is None or b is None or abs(a - b) <= tol + 1e-9
+
+    if style.caption_family and fin.captions.family != style.caption_family:
+        bad("caption_family", "captions.family", f"caption family is {fin.captions.family!r}, the style uses {style.caption_family!r}.",
+            f"Set captions.family to {style.caption_family!r}.")
+    toks = {t.key: t.value for t in fin.captions.tokens}
+    for k, v in style.caption_tokens.items():
+        if k not in skip_tok and toks.get(k) != v:
+            bad("caption_tokens", f"captions.tokens.{k}", f"token {k} is {toks.get(k)!r}, the style sets {v!r}.", f"Add token {k}={v!r}.")
+    if style.look and fin.grade.look != style.look:
+        bad("look", "grade.look", f"look is {fin.grade.look!r}, the style uses {style.look!r}.", f"Set grade.look to {style.look!r}.")
+    for f, attr in (("look_strength", "strength"), ("grain", "grain"), ("vignette", "vignette")):
+        want, got = getattr(style, f), getattr(fin.grade, attr)
+        if not near(got, want):
+            bad(f, f"grade.{attr}", f"grade.{attr} is {got}, the style uses {want}.", f"Set grade.{attr} to {want} (±0.1).")
+    if style.transitions is not None:
+        for n, t in enumerate(fin.transitions):
+            if t.type.value != "cut" and t.type.value not in style.transitions:
+                bad("transitions", f"transitions[{n}].type", f"'{t.type.value}' is not one of the style's transitions "
+                    f"({', '.join(style.transitions) or 'hard cuts only'}).", "Use an allowed transition or a hard cut (remove it).")
+    if style.sfx_categories is not None:
+        for n, c in enumerate(fin.sfx):
+            cat = ((idx.sfx.get(c.sfx) if idx else None) or {}).get("category", "other")
+            if cat not in style.sfx_categories:
+                bad("sfx_categories", f"sfx[{n}].sfx", f"SFX category {cat!r} is not one the style uses ({', '.join(style.sfx_categories) or 'no SFX'}).",
+                    "Pick an SFX from an allowed category, or drop the cue.")
+    if style.sfx_per_min is not None and reel_s and reel_s > 0:
+        rate = len(fin.sfx) / (reel_s / 60)
+        if not style.sfx_per_min * 0.5 - 1 <= rate <= style.sfx_per_min * 1.5 + 1:
+            bad("sfx_per_min", "sfx", f"{rate:.1f} SFX cues per minute, the style uses about {style.sfx_per_min}.",
+                f"Use about {round(style.sfx_per_min * reel_s / 60)} cues for this {reel_s:.0f} s reel.")
+    track = fin.music.track
+    if style.music_mood is not None:
+        mood = "none" if track == "none" else ((idx.music.get(track) if idx else None) or {}).get("mood")
+        if mood != style.music_mood:
+            bad("music_mood", "music.track", f"music mood is {mood!r}, the style uses {style.music_mood!r}.",
+                "Use no music (track none)." if style.music_mood == "none" else f"Pick a {style.music_mood!r} track from the music library.")
+    if style.music_energy is not None and track != "none":
+        energy = ((idx.music.get(track) if idx else None) or {}).get("energy")
+        if energy is not None and energy != style.music_energy:
+            bad("music_energy", "music.track", f"music energy is {energy!r}, the style uses {style.music_energy!r}.",
+                f"Pick a track with energy {style.music_energy!r}.")
+    for n, g in enumerate(fin.graphics):
+        k = g.kind.value
+        if style.graphic_kinds is not None and k not in style.graphic_kinds:
+            bad("graphic_kinds", f"graphics[{n}].kind", f"{k} is not one of the style's graphics ({', '.join(style.graphic_kinds) or 'none'}).",
+                "Remove it or use an allowed kind.")
+        elif k in style.graphic_styles and (g.style or "") != style.graphic_styles[k]:
+            bad("graphic_styles", f"graphics[{n}].style", f"{k} style is {g.style!r}, the style uses {style.graphic_styles[k]!r}.",
+                f"Set style to {style.graphic_styles[k]!r}.")
+    titled = bool(fin.hook_title.text.strip())
+    if style.hook_title == "none" and titled:
+        bad("hook_title", "hook_title.text", "the style uses no hook title.", 'Set hook_title.text to "".')
+    elif style.hook_title in ("card", "behind") and titled and fin.hook_title.style != style.hook_title:
+        bad("hook_title", "hook_title.style", f"hook title style is {fin.hook_title.style!r}, the style uses {style.hook_title!r}.",
+            f"Set hook_title.style to {style.hook_title!r}.")
+    for n, p in enumerate(fin.punch_ins):
+        if style.punch_in == "none":
+            bad("punch_in", f"punch_ins[{n}]", "the style uses no punch-ins.", "Remove the punch-ins.")
+        elif style.punch_in == "instant" and p.ramp_frames > 0:
+            bad("punch_in", f"punch_ins[{n}].ramp_frames", "the style punches in instantly.", "Set ramp_frames to 0.")
+        elif style.punch_in == "ramped" and p.ramp_frames == 0:
+            bad("punch_in", f"punch_ins[{n}].ramp_frames", "the style ramps its punch-ins.", "Give it ramp_frames (6–12 typical).")
+        if style.punch_in_max_scale is not None and p.scale > style.punch_in_max_scale + 1e-9:
+            bad("punch_in_max_scale", f"punch_ins[{n}].scale", f"scale {p.scale} is above the style's {style.punch_in_max_scale}.",
+                f"Use a scale ≤ {style.punch_in_max_scale}.")
+    # pacing (max_pause_ms, cuts_per_min) is decided by the story pass and the cut engine, and measured only after the
+    # render (qa/pace.json): it is guidance in the context, not checked against a finish plan
+    return issues
