@@ -210,6 +210,9 @@ export interface ReviewIssue {
   text: string;
   severity: "blocker" | "major" | "minor" | null;
   fix: string;
+  /** §4: what the issue rests on, and how the Reviewer knows ("inferred" never holds the reel). Absent on older engines. */
+  evidence?: string;
+  confidence?: "seen" | "measured" | "inferred";
 }
 
 export interface Version {

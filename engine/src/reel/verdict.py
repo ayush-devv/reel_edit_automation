@@ -1,7 +1,8 @@
 """QA stage: gates + fresh-context Reviewer + sendable/hold verdict (ADR-0021).
 
 `sendable` only when no blocking gate fails, every unsure caption word is confirmed, and the
-Reviewer reports no blocker/major issue. Otherwise `hold(reasons)`. The verdict also carries the
+Reviewer reports no blocker/major issue it has seen or measured (an `inferred` one is a note, §4; with
+$REEL_REVIEWER_CAN_BLOCK=1 only categories calibration cleared may hold). Otherwise `hold(reasons)`. The verdict also carries the
 revision request the fix loop may send to the Editor (fixable blocking gates, and Reviewer
 issues once the Reviewer is calibrated — config.REVIEWER_TRUSTED).
 """
@@ -9,6 +10,7 @@ issues once the Reviewer is calibrated — config.REVIEWER_TRUSTED).
 from __future__ import annotations
 
 import json
+import os
 from fractions import Fraction
 from pathlib import Path
 
@@ -16,7 +18,7 @@ from reel import claude_call, config, cuts, decide, project, qa, sheets
 from reel import brief as brief_mod
 from reel import timebase as tb
 from reel.schemas.plan import FinishPlan, StoryPlan
-from reel.schemas.review import FixTarget, Review, Severity
+from reel.schemas.review import Confidence, FixTarget, Review, Severity
 from reel.schemas.timeline import Timeline
 from reel.workspace import Workspace, atomic_write_bytes, atomic_write_json
 
@@ -24,6 +26,7 @@ REVIEWER_PERSONA = Path(__file__).parent / "personas" / "reviewer.md"
 REVIEW_EFFORT = "medium"
 SHEET_EVERY_S = 1.0
 REVIEW_PROMPT = ("Review this finished reel. Read qa/review_input.md first, then look at every contact sheet and cut strip it lists. "
+                 "Its automatic findings are hypotheses: confirm each against the strips, frames and measurements before reporting it. "
                  "Return your review.")
 
 
@@ -133,6 +136,9 @@ def review_input(ws: Workspace, tl: Timeline, story: StoryPlan, brief, gates: li
         lines += [f"  - {qa.tc(p.start_f, fps)} " + " ".join(("*" + w.text + "*") if w.emph else w.text for w in p.words) for p in tl.captions.pages]
     lines += ["", f"## Look: {tl.grade.look} at {tl.grade.strength}", "", "## Automatic QA", "", "| gate | result | mode | detail |", "|---|---|---|---|"]
     lines += [f"| {g.gate} | {'pass' if g.ok else 'FAIL'} | {g.mode} | {g.detail} {(' at ' + ', '.join(g.at[:6])) if g.at else ''} |" for g in gates]
+    from reel import review_evidence
+
+    lines += review_evidence.lines(ws, story, gates)
     lines += pace_lines(pace, gates)
     lines += ["", "## Contact sheets of the final render (one frame per second, labelled with the timecode)", ""]
     lines += [f"- {p.relative_to(ws.root)}" for p in sheet_paths]
@@ -152,6 +158,31 @@ def final_sheets(ws: Workspace, tl: Timeline) -> list[Path]:
     return sheets.make_sheets(ws.path("render", "final.mp4"), stamps, ws.path("qa", "sheets", "final"))
 
 
+REVIEWER_CAN_BLOCK_ENV = "REEL_REVIEWER_CAN_BLOCK"  # "1": only categories calibration cleared (can_block) may hold a reel
+
+
+def reviewer_blockable_categories() -> set[str] | None:
+    """None (the default): every Reviewer category may hold a reel. With $REEL_REVIEWER_CAN_BLOCK=1, only the categories
+    `reel calibrate reviewer` cleared in <eval root>/calibration/reviewer.json (precision ≥ 0.7 on ≥ 10 labelled reels);
+    no report yet means none of them."""
+    if os.environ.get(REVIEWER_CAN_BLOCK_ENV) != "1":
+        return None
+    from reel import reviewer_cal
+
+    return reviewer_cal.blockable(reviewer_cal.load())
+
+
+def hold_exemption(issue, blockable: set[str] | None) -> str:
+    """Why a blocker/major Reviewer issue does not hold the reel ("" when it does). An `inferred` issue rests on nothing in
+    the frames, strips or numbers (priorities-design §4); the same rule covers blockers, since a blocker must be seen or
+    measured too. Reviews written before `confidence` existed load as "seen", so they keep their old verdict."""
+    if issue.confidence == Confidence.inferred:
+        return "inferred (no frame, strip or measurement shows it)"
+    if blockable is not None and issue.category.value not in blockable:
+        return f"the Reviewer's {issue.category.value} calls are not calibrated to block yet"
+    return ""
+
+
 def decide_verdict(gates: list[qa.GateResult], review: Review | None, criteria: list[dict] | None = None) -> dict:
     from reel import rubric
 
@@ -163,15 +194,25 @@ def decide_verdict(gates: list[qa.GateResult], review: Review | None, criteria: 
             reasons.append(f"{g.gate}: {g.detail}")
             if g.fixable:
                 requests.append(f"- [{g.gate}] {g.detail}{(' at ' + ', '.join(g.at[:6])) if g.at else ''}. Fix: {g.fix_hint}")
+    notes = []
     if review:
-        for i in review.issues:
-            if i.severity in (Severity.blocker, Severity.major):
-                reasons.append(f"reviewer {i.severity.value} ({i.category.value}) at {i.at or 'whole reel'}: {i.problem}")
-                if config.REVIEWER_TRUSTED and i.fix_target != FixTarget.owner:
-                    requests.append(f"- [reviewer {i.id}, {i.fix_target.value}] at {i.at or 'whole reel'}: {i.problem} Fix: {i.fix}")
-        if not review.sendable and not any(i.severity in (Severity.blocker, Severity.major) for i in review.issues):
+        blockable = reviewer_blockable_categories()
+        serious = [i for i in review.issues if i.severity in (Severity.blocker, Severity.major)]
+        for i in serious:
+            where = f"at {i.at or 'whole reel'}: {i.problem}"
+            why_not = hold_exemption(i, blockable)
+            if why_not:  # a note, never a reason or a fix request
+                notes.append(f"reviewer {i.severity.value} ({i.category.value}, {i.confidence.value}) {where} — not blocking: {why_not}")
+                continue
+            reasons.append(f"reviewer {i.severity.value} ({i.category.value}) {where}")
+            if config.REVIEWER_TRUSTED and i.fix_target != FixTarget.owner:
+                requests.append(f"- [reviewer {i.id}, {i.fix_target.value}] at {i.at or 'whole reel'}: {i.problem} Fix: {i.fix}")
+        if not review.sendable and not serious:
             reasons.append(f"reviewer: not sendable — {review.summary}")
-    warnings = [f"{g.gate}: {g.detail}" for g in gates if not g.ok and not g.blocking] + rubric_warnings
+        elif not review.sendable and not any(r.startswith("reviewer ") for r in reasons):
+            # the Reviewer's "not sendable" rests only on the issues just set aside: it does not hold the reel either
+            notes.append(f"reviewer: not sendable — {review.summary} (only on issues that do not block)")
+    warnings = [f"{g.gate}: {g.detail}" for g in gates if not g.ok and not g.blocking] + rubric_warnings + notes
     status = "hold" if reasons else "sendable"
     request = ("Quality check before delivery found these problems. Fix all of them in one revision, changing nothing else:\n"
                + "\n".join(requests)) if requests else ""
@@ -188,9 +229,11 @@ def verdict_md(v: dict, gates: list[qa.GateResult], review: Review | None, proof
                   *[f"- `{p['i']}` at {p['at']}: “{p['text']}”" + (f" → suggestion “{p['suggestion']}”" if p.get("suggestion") else "") + f" ({p['why']})" for p in proof_open],
                   "", "`reel proof --project <p> --ok <i> --fix <i>=<text>` then `reel run` (re-renders captions only).", ""]
     if v["warnings"]:
-        lines += ["## Warnings (gates not yet calibrated — not blocking)", "", *[f"- {w}" for w in v["warnings"]], ""]
+        lines += ["## Warnings and notes (not blocking: gates not yet calibrated, Reviewer issues without evidence)", "", *[f"- {w}" for w in v["warnings"]], ""]
     if review:
-        lines += ["## Reviewer", "", review.summary, "", *[f"- **{i.severity.value}** {i.category.value} at {i.at or '—'}: {i.problem} → {i.fix}" for i in review.issues]]
+        lines += ["## Reviewer", "", review.summary, "",
+                  *[f"- **{i.severity.value}** {i.category.value} at {i.at or '—'} ({i.confidence.value}): {i.problem} → {i.fix}"
+                    + (f" _Evidence: {i.evidence}_" if i.evidence else "") for i in review.issues]]
         lines += ["", "Strengths: " + "; ".join(review.strengths), ""]
         if review.rubric:
             lines += ["## Rubric (fixed before the edit)", "",

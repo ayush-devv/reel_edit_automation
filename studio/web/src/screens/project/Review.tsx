@@ -170,6 +170,9 @@ function ReviewerNotes({ issues, summary, onSeek }: { issues: ReviewIssue[]; sum
                   <span className={SEV_TEXT[i.severity ?? "minor"]}>{cap(i.severity ?? "note")}</span>
                   <span className="text-fg-muted">·</span>
                   <span className="text-fg-secondary">{i.category}</span>
+                  {i.confidence === "inferred" && (
+                    <span className="text-fg-muted" title="No frame, strip or measurement shows it, so it does not hold the reel">· inferred, not blocking</span>
+                  )}
                   {i.at ? (
                     <button type="button" onClick={() => onSeek(tcToSeconds(i.at))} className="ml-auto max-w-[50%] truncate font-mono text-mono text-info hover:underline" title={i.at} aria-label={`Jump to ${i.at}`}>
                       {i.at.replace(/^00:/, "")}
@@ -180,6 +183,7 @@ function ReviewerNotes({ issues, summary, onSeek }: { issues: ReviewIssue[]; sum
                 </div>
                 <p className="mt-1 text-fg-primary">{i.text}</p>
                 {i.fix && <p className="mt-1 text-meta text-fg-secondary">Suggested fix: {i.fix}</p>}
+                {i.evidence && <p className="mt-1 text-meta text-fg-muted">Evidence: {i.evidence}</p>}
               </div>
             </li>
           ))}
