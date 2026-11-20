@@ -220,6 +220,103 @@ def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url:
     return entry
 
 
+# ------------------------------------------------------------------ sound packs (zip archives made for bulk download)
+
+PACK_SKIP = ("loop", "atmos", "ambient", "music", "drone", "texture", "kontakt", "tension", "alarm", "chord", "noise", "__macosx")
+PACK_FOLDERS = {"hits": "hit", "impacts": "hit", "punches": "hit", "metal hits": "hit", "brams": "boom", "braams": "boom",
+                "booms": "boom", "subs": "boom", "downers": "boom", "risers": "riser", "whooshes": "whoosh", "swishes": "whoosh",
+                "transitions": "whoosh", "flybys": "whoosh"}
+PACK_WORDS = (("braam", "boom"), ("accent", "hit"), ("transition", "whoosh"), ("transit", "whoosh"))  # after sfx_category
+RISER_KEEP_S = 5.0
+
+
+def pack_category(rel: Path) -> tuple[str | None, str]:
+    """(category, why) for one file inside a pack: skipped beds first, then the file name, then the pack's own folder."""
+    low = rel.as_posix().lower()
+    skip = next((w for w in PACK_SKIP if w in low), None)
+    if skip:
+        return None, f"a {skip} bed, not a cut effect"
+    stem = rel.stem.lower()
+    cat = "boom" if "braam" in stem else sfx_category(Path(rel.name))  # a braam is a boom even when its name says "impact"
+    if cat is None:
+        cat = next((c for w, c in PACK_WORDS if w in stem), None)
+    if cat is None:
+        cat = next((PACK_FOLDERS[p.lower()] for p in reversed(rel.parts[:-1]) if p.lower() in PACK_FOLDERS), None)
+    return cat, "" if cat else "no category from its name or folder"
+
+
+def fit_sfx(src: Path, dst: Path, category: str | None = None, *, floor_db: float = -50.0, tail_ms: int = 60, fade_ms: int = 15,
+            max_s: float = SFX_MAX_S) -> float:
+    """Make a file a cut effect: cut near-silence at both ends; a long riser keeps the RISER_KEEP_S seconds that lead into its
+    peak (it builds to the end), anything else longer than max_s keeps its start and fades out. Returns the length in s."""
+    import soundfile as sf
+
+    data, rate = sf.read(str(src), dtype="float32", always_2d=True)
+    loud = np.flatnonzero(np.abs(data).max(axis=1) > 10 ** (floor_db / 20))
+    if loud.size == 0:
+        raise ValueError(f"{src.name} is silent")
+    data = data[max(0, int(loud[0]) - int(rate * 0.005)): int(loud[-1]) + int(rate * tail_ms / 1000)]
+    fade_in = 0
+    if len(data) > rate * max_s:
+        if category == "riser":
+            peak = int(peak_ms(data.mean(axis=1), rate) * rate / 1000)
+            end = min(len(data), peak + int(rate * 0.3))
+            data, fade_in = data[max(0, end - int(rate * RISER_KEEP_S)): end], int(rate * 0.4)
+        else:
+            data, fade_ms = data[: int(rate * max_s)], 400
+    data = data.copy()
+    if fade_in:
+        data[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)[:, None]
+    n = min(len(data), int(rate * fade_ms / 1000))
+    if n:
+        data[-n:] *= np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None]
+    sf.write(str(dst), data, rate, subtype="PCM_24")
+    return len(data) / rate
+
+
+def add_pack(archive: Path, *, source: str, licence_id: str, pack: str, root: Path | None = None, dry_run: bool = False) -> dict:
+    """Add the cut effects from a sound pack's zip (e.g. 99Sounds): extracted to a temporary folder (never run, only read as
+    audio), each file sorted by `pack_category`, fitted by `fit_sfx` and added through `add_file` with the pack name, its path
+    inside the zip and its sha256. Duplicates (same audio bytes) are added once. `dry_run` only reports the sorting."""
+    import shutil
+    import tempfile
+    import zipfile
+
+    root = root or assets_mod.ASSETS_DIR
+    added, skipped, plan = [], [], []
+    seen: set[str] = set()
+    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as tmp:
+        for info in z.infolist():
+            rel = Path(info.filename)
+            if info.is_dir() or rel.suffix.lower() not in AUDIO_EXT or rel.name.startswith("._") or ".." in rel.parts or rel.is_absolute():
+                continue
+            cat, why = pack_category(rel)
+            if cat is None:
+                skipped.append((info.filename, why))
+                continue
+            plan.append((info.filename, cat))
+            if dry_run:
+                continue
+            raw = Path(tmp) / f"in{rel.suffix.lower()}"
+            with z.open(info) as fsrc, raw.open("wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst)
+            sha = hashlib.sha256(raw.read_bytes()).hexdigest()
+            if sha in seen:
+                skipped.append((info.filename, "duplicate of another file in the pack"))
+                continue
+            seen.add(sha)
+            slug = re.sub(r"[^a-z0-9]+", "-", f"{pack} {rel.stem}".lower()).strip("-")[:80]
+            fitted = Path(tmp) / f"{slug}.wav"
+            try:
+                fit_sfx(raw, fitted, cat)
+            except Exception as exc:  # noqa: BLE001 — unreadable or silent: reported, never fatal
+                skipped.append((info.filename, f"{type(exc).__name__}: {str(exc)[:100]}"))
+                continue
+            added.append(add_file(fitted, kind="sfx", licence_id=licence_id, source=source, category=cat, root=root,
+                                  extra={"name": rel.stem.replace("_", " "), "pack": pack, "pack_file": info.filename, "original_sha256": sha}))
+    return {"added": added, "skipped": skipped, "plan": plan}
+
+
 PICKED_SOURCES = {"pixabay": ("Pixabay", "pixabay-content"), "mixkit": ("Mixkit", "mixkit-sfx-free")}
 PICKED_EXT = AUDIO_EXT | {".mp3", ".m4a", ".ogg"}
 

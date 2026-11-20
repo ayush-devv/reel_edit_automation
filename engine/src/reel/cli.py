@@ -381,6 +381,29 @@ def _cmd_add_asset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_add_pack(args: argparse.Namespace) -> int:
+    from collections import Counter
+
+    from reel import library
+
+    archive = Path(args.zip).expanduser()
+    if not archive.is_file():
+        print(f"no file {archive}")
+        return 1
+    try:
+        res = library.add_pack(archive, source=args.source, licence_id=args.licence, pack=args.pack, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"not added: {exc}")
+        return 1
+    for f, cat in res["plan"] if args.dry_run else ():
+        print(f"{cat:7} {f}")
+    for e in res["added"]:
+        print(f"added   {e['id']:18} {e['category']:7} {e['duration_ms']:5} ms  {e['name']}")
+    print("by category:", dict(Counter(c for _, c in res["plan"])), "| skipped:", dict(Counter(w for _, w in res["skipped"])))
+    print(f"{'would add' if args.dry_run else 'added'} {len(res['plan']) if args.dry_run else len(res['added'])}, skipped {len(res['skipped'])}")
+    return 0
+
+
 def _cmd_add_picked(args: argparse.Namespace) -> int:
     from reel import library
 
@@ -947,6 +970,14 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--category", help="SFX category when the file name doesn't say it")
     p.add_argument("--mood", help="music mood")
     p.set_defaults(func=_cmd_add_asset)
+
+    p = sub.add_parser("add-pack", help="add the cut effects from a sound pack zip made for bulk download (e.g. 99Sounds); loops and beds are skipped")
+    p.add_argument("zip")
+    p.add_argument("--pack", required=True, help='the pack name, e.g. "Cinematic Sounds"')
+    p.add_argument("--source", default="99Sounds", help="a source in assets/licenses/registry.yaml `sources:`")
+    p.add_argument("--licence", default="99sounds-free")
+    p.add_argument("--dry-run", action="store_true", help="only show how the files would be sorted")
+    p.set_defaults(func=_cmd_add_pack)
 
     p = sub.add_parser("add-picked", help="add the SFX you downloaded by hand, sorted as FOLDER/<pixabay|mixkit>/<category>/<file> (docs/product/sfx-grab-list.md)")
     p.add_argument("folder", nargs="?", default="~/Downloads/reel-sfx")

@@ -124,6 +124,21 @@ licences:
       Content ID or any rights service. Envato's Acceptable Use Policy bans using its assets to train, develop or enhance AI models:
       no embeddings or ML features are computed on these files (ml_indexing_ok stays false) and they are never training data.
 
+  - id: 99sounds-free
+    title: 99Sounds free sound libraries (site licence + each pack's README/LICENSE)
+    family: perpetual-pack
+    url: https://99sounds.org/license/
+    text: 99sounds-LICENSE.txt  # site licence quotes + each imported pack's own licence, verbatim
+    text_kind: official
+    retrieved: "2026-11-21"
+    aliases: ["^99Sounds"]
+    deliver_source_files: false  # "may not … redistribute (even for free) the audio files … on their own"
+    notes: >-
+      Personal and commercial projects "for yourself or a client", modification allowed, no credit required, no AI clause.
+      Never resold, repackaged or redistributed as is; never part of another sample library, sound pack, virtual instrument
+      or app. The engine is the owner's private tool and the audio stays on this Mac — if the engine is ever offered to
+      others, ask 99Sounds for permission first. Each pack's own licence text is added to the notice before it is imported.
+
   - id: client-supplied
     title: Client-supplied material
     family: client
@@ -161,6 +176,7 @@ sources:
   "Pexels": {licence: pexels}
   "Pixabay": {licence: pixabay-content}
   "Mixkit": {licence: mixkit-sfx-free, notice: mixkit-sfx-free.txt}
+  "99Sounds": {licence: 99sounds-free, notice: 99sounds-LICENSE.txt}  # `reel add-pack`; each entry records its pack and path in the zip
   "client": {licence: client-supplied}
   "useAnimations": {licence: mit, notice: useanimations-LICENSE.txt}  # assets/lottie/useanimations, commit f7af6f5 (2026-10-30)
   # Generated voice (listening test only so far). Weights ResembleAI/chatterbox @ 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 (MIT
