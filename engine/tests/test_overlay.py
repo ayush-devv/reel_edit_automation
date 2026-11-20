@@ -84,6 +84,40 @@ def test_text_zones_keep_persistent_text_only_in_output_coords():
     assert z["x"] == pytest.approx(0.2, abs=0.01) and z["y"] == pytest.approx(0.10, abs=0.01) and z["h"] == pytest.approx(0.05, abs=0.01)
 
 
+def test_text_zones_only_count_text_on_screen_around_the_shot():
+    """Gold reel Huberman happiness: logo and "IN THIS EPISODE" boxes from all over the episode merged into one zone over
+    the top 19 % of the frame, and pushed the hook title onto the guest's eyes while no text was on screen."""
+    ocr = {"c01": {"items": [
+        *({"t_us": t, "text": "Brand Tips", "score": 0.99, "box": [0.2, 0.10, 0.8, 0.15]} for t in range(20_000_000, 30_000_000, 1_000_000)),
+        *({"t_us": t, "text": "", "score": 0.99, "box": [0.0, 0.0, 0.0, 0.0]} for t in range(0, 4_000_000, 1_000_000)),  # samples, no text
+    ]}}
+    assert len(overlay.text_zones(ocr, "c01", 720, 1280, 1080, 1920, None)) == 1  # whole recording: 10 of 14 samples
+    assert overlay.text_zones(ocr, "c01", 720, 1280, 1080, 1920, None, t_range_us=(500_000, 2_500_000)) == []  # not on screen then
+    assert len(overlay.text_zones(ocr, "c01", 720, 1280, 1080, 1920, None, t_range_us=(22_000_000, 24_000_000))) == 1
+
+
+def test_hook_card_stays_clear_of_eyes():
+    H, W = 1920, 1080
+    t = {"text": "3 things the happiest people have", "start_f": 0, "end_f": 72}
+    assert overlay.title_layout(t, [], W, H) == {"top": overlay.SAFE["top"] + 70, "size": 70, "face_overlap": False}  # no face
+    # gold reel Huberman happiness: face 327–875 px, eyes ~570; the usual spot (290–483) runs into the eye band (437–683)
+    face = [{"start_f": 0, "end_f": 72, "box": {"x": 0.3, "y": 327 / H, "w": 0.4, "h": 548 / H}, "text": []}]
+    lay = overlay.title_layout(t, face, W, H)
+    assert lay["top"] + 193 <= 437 and lay["top"] >= overlay.SAFE["top"] and not lay["face_overlap"]  # moved up, above the eyes
+    # a face that starts high: no room above at any size → below the chin, still above the captions
+    high = [{"start_f": 0, "end_f": 72, "box": {"x": 0.3, "y": 230 / H, "w": 0.4, "h": 500 / H}, "text": []}]
+    lay = overlay.title_layout(t, high, W, H)
+    assert lay["top"] >= 730 and lay["top"] + 200 <= overlay.CAPTION_TOP * H and not lay["face_overlap"]
+    # a face filling the frame: nowhere is clear → flagged for QA, smallest size at the usual spot
+    huge = [{"start_f": 0, "end_f": 72, "box": {"x": 0.1, "y": 0.0, "w": 0.8, "h": 0.8}, "text": []}]  # eyes from 307 px, chin 1536
+    assert overlay.title_layout(t, huge, W, H)["face_overlap"] is True
+    # burned-in text in the usual spot is avoided too; a face only after the title ends does not count
+    later = [{"start_f": 72, "end_f": 99, "box": {"x": 0.3, "y": 327 / H, "w": 0.4, "h": 548 / H}, "text": []},
+             {"start_f": 0, "end_f": 72, "box": None, "text": [{"x": 0, "y": 0.14, "w": 1, "h": 0.05}]}]
+    lay = overlay.title_layout(t, later, W, H)
+    assert lay["top"] + 193 <= 0.14 * H or lay["top"] >= 0.19 * H
+
+
 # ------------------------------------------------------------------ integration: Remotion + composite
 
 try:

@@ -231,11 +231,12 @@ const Titles: React.FC<{ titles: Title[]; tokens: Record<string, string>; p: Ove
   if (!title) return null;
   if (title.layer === "behind") return <BehindTitle title={title} tokens={tokens} p={p} />;
   const k = spring({ frame: frame - title.start_f, fps: p.fps, config: { damping: 14, stiffness: 200 } });
-  const size = 70;
+  const size = title.size ?? 70;
   const maxW = p.width - p.safe.left - p.safe.right;
   const lines = Math.ceil((title.text.length * size * CHAR_EM(false)) / (maxW - 60));
   const h = lines * size * 1.12 + 36;
-  const top = clearOf(p.safe.top + 70, h, spanAt(p.faces, title.start_f)?.text ?? [], p.height, +1, p.safe.top, 0.5 * p.height);
+  // the engine places the card clear of every face's eyes and of burned-in text (overlay.title_layout)
+  const top = title.top ?? clearOf(p.safe.top + 70, h, spanAt(p.faces, title.start_f)?.text ?? [], p.height, +1, p.safe.top, 0.5 * p.height);
   const out = interpolate(frame, [title.end_f - 6, title.end_f], [1, 0], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
   return (
     <AbsoluteFill>

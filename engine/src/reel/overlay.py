@@ -8,6 +8,7 @@ lossy delivery encode, carrying the base audio.
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import time
@@ -41,14 +42,24 @@ def _overlaps(a: list[float], b: list[float]) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
+OCR_NEAR_US = 1_500_000  # OCR samples this close to a shot's source range describe what is on screen in it
+
+
 def text_zones(ocr: dict | None, asset: str, src_w: int, src_h: int, out_w: int, out_h: int, faces: dict | None,
-               min_presence: float = 0.3) -> list[dict]:
+               min_presence: float = 0.3, t_range_us: tuple[int, int] | None = None, shot=None) -> list[dict]:
     """Burned-in text already in the footage (titles, logos, lower thirds), in normalised OUTPUT
     coordinates, so our titles and captions never sit on top of it. Only text that persists
-    (≥ 30 % of OCR samples) and has ≥ 3 letters counts; timecodes and numbers are ignored."""
-    items = [it for it in ((ocr or {}).get(asset) or {}).get("items", [])
-             if sum(ch.isalpha() for ch in it["text"]) >= 3 and it.get("score", 1) >= 0.6]
-    samples = len({it["t_us"] for it in ((ocr or {}).get(asset) or {}).get("items", [])}) or 1
+    (≥ 30 % of OCR samples) and has ≥ 3 letters counts; timecodes and numbers are ignored.
+    `t_range_us`: only the samples around this source range count (a shot's own moment: text that shows up elsewhere
+    in a long recording — an intro card, a moving logo — is not on screen here; gold reel Huberman happiness: zones
+    merged across the episode covered the top 19 % and pushed the hook title onto the guest's eyes). `shot`: map
+    through that shot's framing (crop centre, or the whole frame fitted to the width) instead of the clip's median."""
+    every = ((ocr or {}).get(asset) or {}).get("items", [])
+    if t_range_us is not None:
+        lo, hi = t_range_us[0] - OCR_NEAR_US, t_range_us[1] + OCR_NEAR_US
+        every = [it for it in every if lo <= it["t_us"] <= hi]
+    items = [it for it in every if sum(ch.isalpha() for ch in it["text"]) >= 3 and it.get("score", 1) >= 0.6]
+    samples = len({it["t_us"] for it in every}) or 1
     groups: list[dict] = []  # merged box + the sample times it was seen at
     for it in items:
         g = next((g for g in groups if _overlaps(g["box"], it["box"])), None)
@@ -57,7 +68,10 @@ def text_zones(ocr: dict | None, asset: str, src_w: int, src_h: int, out_w: int,
         else:
             g["box"] = [min(g["box"][0], it["box"][0]), min(g["box"][1], it["box"][1]), max(g["box"][2], it["box"][2]), max(g["box"][3], it["box"][3])]
             g["t"].add(it["t_us"])
-    sw, sh, x, y = render.cover_crop(src_w, src_h, out_w, out_h, render._face_centre(faces, asset))
+    if shot is not None and shot.layout == "fill":  # whole frame fitted to the width, centred vertically
+        sw, sh, x, y = out_w, src_h * out_w / src_w, 0.0, -(out_h - src_h * out_w / src_w) / 2
+    else:
+        sw, sh, x, y = render.cover_crop(src_w, src_h, out_w, out_h, shot.centre if shot is not None else render._face_centre(faces, asset))
     out = []
     for g in groups:
         if len(g["t"]) / samples < min_presence:
@@ -70,6 +84,43 @@ def text_zones(ocr: dict | None, asset: str, src_w: int, src_h: int, out_w: int,
     return out
 
 
+TITLE_SIZES = (70, 62, 54, 48)  # px; the hook card shrinks before it is allowed near a face
+TITLE_CHAR_EM = 0.54  # renderer CHAR_EM(false)
+EYE_BAND = (0.20, 0.65)  # share of a face box, from its top, that a title must never cover (eyes, glasses, nose)
+CAPTION_TOP = 0.56  # a title below the faces must end above the caption line (centred at ~0.64 of the height)
+
+
+def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: dict = SAFE) -> dict:
+    """Where the front hook card goes (px top, font size): its usual spot near the top when that is clear of every face
+    on screen during the title and of burned-in text; else above the faces (shrinking the card if needed); else below
+    them if it still ends above the captions. Gold reels: the card covered the guest's eyes and glasses in 2 of 3.
+    `face_overlap` stays true only when no spot was clear (QA and the Reviewer see it)."""
+    max_w = width - safe["left"] - safe["right"]
+
+    def card_h(size: int) -> float:
+        lines = max(1, math.ceil(len(title["text"]) * size * TITLE_CHAR_EM / (max_w - 60)))
+        return lines * size * 1.12 + 36
+
+    live = [s for s in spans if s["start_f"] < title["end_f"] and s["end_f"] > title["start_f"]]
+    eyes = [((b["y"] + EYE_BAND[0] * b["h"]) * height, (b["y"] + EYE_BAND[1] * b["h"]) * height) for s in live if (b := s.get("box"))]
+    chins = [(b["y"] + b["h"]) * height for s in live if (b := s.get("box"))]
+    text = [(b["y"] * height, (b["y"] + b["h"]) * height) for s in live for b in s.get("text", [])]
+
+    def clear(top: float, h: float) -> bool:
+        return top >= safe["top"] and not any(top < z1 and z0 < top + h for z0, z1 in eyes + text)
+
+    default = safe["top"] + 70
+    for size in TITLE_SIZES:
+        h = card_h(size)
+        tops = [default] + ([min(z0 for z0, _ in eyes) - h - 16] if eyes else []) + sorted(z1 + 24 for _, z1 in text)
+        if chins:
+            tops.append(max(chins) + 24)
+        for top in tops:
+            if clear(top, h) and top + h <= CAPTION_TOP * height:
+                return {"top": round(top), "size": size, "face_overlap": False}
+    return {"top": default, "size": TITLE_SIZES[-1], "face_overlap": bool(eyes)}
+
+
 def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
                 speakers: dict | None = None) -> dict:
     """Overlay props. Face spans are per shot (camera cuts and speaker switches inside a clip get their own framing)."""
@@ -80,11 +131,13 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
         if c.asset not in sizes:
             sizes[c.asset] = render.source_size(root / tl.assets[c.asset].uri)
         sw_, sh_ = sizes[c.asset]
-        zones = text_zones(ocr, c.asset, sw_, sh_, tl.width, tl.height, faces)
         shots = render.clip_shots(c, fps, faces, scenes, (sw_, sh_), (tl.width, tl.height), speakers)
         for k, shot in enumerate(shots):
             start = c.at_f + shot.start_f
             end = c.at_f + (shots[k + 1].start_f if k + 1 < len(shots) else c.dur_f)
+            src0 = c.src_in_us + int(tb.frame_to_us(start - c.at_f, fps) * c.speed)
+            zones = text_zones(ocr, c.asset, sw_, sh_, tl.width, tl.height, faces,
+                               t_range_us=(src0, c.src_in_us + int(tb.frame_to_us(end - c.at_f, fps) * c.speed)), shot=shot)
             box = None
             if shot.box and shot.layout == "fill":  # whole frame fitted to the width, centred vertically
                 b, s = shot.box, tl.width / sw_
@@ -118,6 +171,9 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             meta = lib.get(g["uri"])
             g["data"] = lottie.load_for_render(meta, g.get("accent")) if meta else None
     d["graphics"] = [g for g in d["graphics"] if (g["kind"] != "emoji_pop" or g["uri"]) and (g["kind"] != "lottie" or g.get("data"))]
+    for t in d["titles"]:
+        if t.get("layer") != "behind":  # the behind-the-subject title is meant to sit behind the head
+            t.update(title_layout(t, spans, tl.width, tl.height))
     return {"fps": float(fps), "width": tl.width, "height": tl.height, "duration_f": tl.duration_f,
             "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE}
 
