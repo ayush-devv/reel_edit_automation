@@ -220,6 +220,50 @@ def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url:
     return entry
 
 
+PICKED_SOURCES = {"pixabay": ("Pixabay", "pixabay-content"), "mixkit": ("Mixkit", "mixkit-sfx-free")}
+PICKED_EXT = AUDIO_EXT | {".mp3", ".m4a", ".ogg"}
+
+
+def add_picked(folder: Path, *, root: Path | None = None) -> dict:
+    """Add the SFX the owner downloaded BY HAND, sorted as <folder>/<pixabay|mixkit>/<category>/<file> (docs/product/
+    sfx-grab-list.md). Each file is converted to 48 kHz WAV (one format in the library) and added through `add_file` with
+    the site's licence and its original file name (which carries the site's item id). Re-running is harmless: the same
+    file gets the same id. Never downloads anything."""
+    import subprocess
+    import tempfile
+
+    from reel import config
+
+    root = root or assets_mod.ASSETS_DIR
+    added, skipped = [], []
+    for site_dir in sorted(p for p in folder.iterdir() if p.is_dir()):
+        site = PICKED_SOURCES.get(site_dir.name.lower())
+        if site is None:
+            skipped.append((str(site_dir), f"unknown site folder: use one of {', '.join(PICKED_SOURCES)}"))
+            continue
+        for cat_dir in sorted(p for p in site_dir.iterdir() if p.is_dir()):
+            cat = cat_dir.name.lower()
+            if cat not in TYPICAL_MS:
+                skipped.append((str(cat_dir), f"unknown category: use one of {', '.join(sorted(TYPICAL_MS))}"))
+                continue
+            for f in sorted(p for p in cat_dir.iterdir() if p.suffix.lower() in PICKED_EXT and not p.name.startswith(".")):
+                with tempfile.TemporaryDirectory() as tmp:
+                    wav = Path(tmp) / f"{f.stem}.wav"
+                    r = subprocess.run([str(config.ffmpeg_path()), "-v", "error", "-y", "-i", str(f), "-ar", "48000", "-c:a", "pcm_s24le", str(wav)],
+                                       capture_output=True, text=True, timeout=120)
+                    if r.returncode != 0:
+                        skipped.append((str(f), f"ffmpeg could not read it: {r.stderr.strip()[:120]}"))
+                        continue
+                    y, rate = _mono(wav)
+                    if y.size / rate > SFX_MAX_S:
+                        skipped.append((str(f), f"longer than {SFX_MAX_S:g} s: trim it to the sound you want first"))
+                        continue
+                    e = add_file(wav, kind="sfx", licence_id=site[1], source=site[0], category=cat, root=root,
+                                 extra={"original_file": f.name, "original_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+                added.append(e)
+    return {"added": added, "skipped": skipped}
+
+
 def remeasure_music(root: Path = assets_mod.ASSETS_DIR) -> dict:
     """Re-measure beats, downbeats and the drop of every indexed track that is on this machine (the music
     index is committed; the audio is fetched). Other fields — title, mood, licence — are kept."""

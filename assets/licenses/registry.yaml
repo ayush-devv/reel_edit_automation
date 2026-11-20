@@ -106,7 +106,23 @@ licences:
     text_kind: missing  # pixabay.com refuses automated download (403)
     aliases: ["^Pixabay Content Licen[cs]e"]
     sensitive_use: [political]
+    deliver_source_files: false  # "no redistribution of unmodified files": the raw sound never goes to a client on its own
     notes: Free commercial use incl. client videos, no attribution required. No redistribution of unmodified files, no bulk or systematic copying; the research found political use excluded. Shield-marked music may be Content ID registered.
+
+  - id: mixkit-sfx-free
+    title: Mixkit Sound Effects Free License
+    family: platform-content
+    url: https://mixkit.co/license/#sfxFree
+    text: mixkit-sfx-free.txt  # verbatim licence + the quoted limits from the Mixkit User Terms and Envato Acceptable Use Policy
+    text_kind: official
+    retrieved: "2026-11-21"
+    aliases: ["^Mixkit"]
+    deliver_source_files: false  # "can't redistribute the Item on its own … or with source files"
+    notes: >-
+      Free for commercial and client videos on social platforms, no attribution required. Hand-picked downloads only (bots and
+      mass downloading are banned), kept on this Mac (never published "as stock, in a tool or template"), never registered on
+      Content ID or any rights service. Envato's Acceptable Use Policy bans using its assets to train, develop or enhance AI models:
+      no embeddings or ML features are computed on these files (ml_indexing_ok stays false) and they are never training data.
 
   - id: client-supplied
     title: Client-supplied material
@@ -144,6 +160,7 @@ sources:
   "Incompetech (Kevin MacLeod)": {licence: cc-by-4.0, notice: incompetech-cc-by-4.0.txt}
   "Pexels": {licence: pexels}
   "Pixabay": {licence: pixabay-content}
+  "Mixkit": {licence: mixkit-sfx-free, notice: mixkit-sfx-free.txt}
   "client": {licence: client-supplied}
   "useAnimations": {licence: mit, notice: useanimations-LICENSE.txt}  # assets/lottie/useanimations, commit f7af6f5 (2026-10-30)
   # Generated voice (listening test only so far). Weights ResembleAI/chatterbox @ 5bb1f6ee58e50c3b8d408bc82a6d3740c2db6e18 (MIT

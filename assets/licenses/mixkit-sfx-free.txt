@@ -1,0 +1,41 @@
+Mixkit Sound Effects Free License
+Source: https://mixkit.co/license/#sfxFree (text served from https://mixkit.co/license/modal/sfxFree/)
+Retrieved: 2026-11-21. Verbatim below.
+
+Sound Effects Free License
+Sound Effects under the Free license can be used in
+YouTube videos
+Social Media video posts
+Online marketing ads
+Educational Purposes
+Music videos
+Commercial projects
+Filmmaking
+Video games
+TV & Radio broadcasts
+CDs & DVDs
+
+Items under the Mixkit Sound Effects Free License can be used in your commercial and non-commercial projects for free.
+
+You are licensed to use the Item to create an End Product that incorporates the Item as well as other things, so that it is larger in scope and different in nature than the Item. You’re permitted to download, copy, modify, distribute and publicly perform the Sound Effect Items on any web or social media platform, in podcasts and in video games, as well as in films and presentations distributed on CDs, DVDs, via TV or radio broadcast or internet based video on demand services.
+
+You can’t redistribute the Item on its own, as stock, in a tool or template, or with source files. You’re also not allowed to claim them as your own or register them on any rights management service.
+
+There are some important limits to these rights, described in our User Terms.
+
+---
+Limits from the documents the licence incorporates (quoted, retrieved 2026-11-21):
+
+Mixkit User Terms (https://mixkit.co/terms/), clause 9 Restrictions, includes:
+- "rent, license, sublicense, sell, resell or otherwise commercially exploit or make Mixkit or any Item available to any third
+  party (except as expressly contemplated by these User Terms) including aggregate or collate an Item(s) and make available on a
+  stock or inventory basis;"
+- "use Mixkit or its related systems and networks, or any Item, to build a similar or competitive product or service;"
+- "use scripts or bots to mass download Items (this includes using any means whatsoever to scrape/download the entire library
+  and/or database of Items)"
+
+Envato Acceptable Use Policy (https://help.elements.envato.com/hc/en-us/articles/31035788503321-Acceptable-Use-Policy,
+"Last revised: September 2, 2026"), clause 4(m): bans "the use of Envato Sites or Assets to train, develop, or enhance artificial
+intelligence models or machine learning algorithms, whether directly or indirectly"; clause 6(e) bans any "script, bot, automated
+tool, API, device, program or process" to access, copy or scrape Envato sites or assets "except where expressly made available or
+authorised by Envato".

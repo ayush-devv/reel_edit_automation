@@ -381,6 +381,22 @@ def _cmd_add_asset(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_add_picked(args: argparse.Namespace) -> int:
+    from reel import library
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        print(f"no folder {folder}: see docs/product/sfx-grab-list.md")
+        return 1
+    res = library.add_picked(folder)
+    for e in res["added"]:
+        print(f"added   {e['id']:18} {e['category']:8} {e['duration_ms']:5} ms  {e['source']:8} {e['original_file']}")
+    for f, why in res["skipped"]:
+        print(f"skipped {f}: {why}")
+    print(f"{len(res['added'])} added, {len(res['skipped'])} skipped")
+    return 0 if res["added"] or not res["skipped"] else 1
+
+
 def _cmd_remeasure_music(args: argparse.Namespace) -> int:
     from reel import library
 
@@ -931,6 +947,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--category", help="SFX category when the file name doesn't say it")
     p.add_argument("--mood", help="music mood")
     p.set_defaults(func=_cmd_add_asset)
+
+    p = sub.add_parser("add-picked", help="add the SFX you downloaded by hand, sorted as FOLDER/<pixabay|mixkit>/<category>/<file> (docs/product/sfx-grab-list.md)")
+    p.add_argument("folder", nargs="?", default="~/Downloads/reel-sfx")
+    p.set_defaults(func=_cmd_add_picked)
 
     p = sub.add_parser("licences", help="licence of every library asset (assets/licenses/registry.yaml); exit 1 if any has none")
     p.add_argument("--backfill", action="store_true", help="write licence ids (and missing sha256) into the committed indexes")
