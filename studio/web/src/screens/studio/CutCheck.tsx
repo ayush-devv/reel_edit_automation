@@ -41,10 +41,12 @@ export default function CutCheck() {
       await api.voteCutCheck(snippet.id, answer);
       const next = snippets.map((s) => (s.id === snippet.id ? { ...s, answer } : s));
       q.setData((d) => (d ? { ...d, snippets: next, answered: next.filter((s) => s.answer).length } : d));
-      // the next unanswered snippet after this one, else the first unanswered, else done
-      const after = next.findIndex((s, i) => i > (cur ?? -1) && !s.answer);
+      // Going back over answered snippets (Back, "go through them again"): step to the next one in order. Otherwise the
+      // next unanswered snippet after this one, else the first unanswered; null = done when nothing is left.
+      const here = cur ?? 0;
+      const after = next.findIndex((s, i) => i > here && !s.answer);
       const any = next.findIndex((s) => !s.answer);
-      setPos(after >= 0 ? after : any >= 0 ? any : null);
+      setPos(snippet.answer ? (here + 1 < next.length ? here + 1 : null) : after >= 0 ? after : any >= 0 ? any : null);
     } catch (e) {
       setErr(friendlyError(e));
     } finally {

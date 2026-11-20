@@ -132,11 +132,15 @@ def overlap_lines(ws, gates: list[qa.GateResult]) -> list[str]:
 
     out = []
     for t in props.get("titles", []):
-        if not isinstance(t, dict) or t.get("top") is None or not t.get("size"):
+        if not isinstance(t, dict):
             continue
-        top, ch = float(t["top"]), _card_h(str(t.get("text", "")), int(t["size"]), w, safe)
+        laid_out = t.get("top") is not None and bool(t.get("size"))
+        top = float(t["top"]) if laid_out else 0.0
+        ch = _card_h(str(t.get("text", "")), int(t["size"]), w, safe) if laid_out else 0.0
         live = [s for s in faces if s["start_f"] < t.get("end_f", 0) and s["end_f"] > t.get("start_f", 0)]
-        line = f"- Title {tc(t.get('start_f', 0))}–{tc(t.get('end_f', 0))} “{t.get('text', '')}”: card y {top:.0f}–{top + ch:.0f} px (font {t['size']} px)"
+        line = f"- Title {tc(t.get('start_f', 0))}–{tc(t.get('end_f', 0))} “{t.get('text', '')}”: " + (
+            f"card y {top:.0f}–{top + ch:.0f} px (font {t['size']} px)" if laid_out else
+            "card position not recorded on this render (laid out before title placement was logged): judge it on the contact sheets")
         if t.get("layer") == "behind":
             line += ", drawn behind the subject on purpose"
         bands = []
@@ -144,8 +148,9 @@ def overlap_lines(ws, gates: list[qa.GateResult]) -> list[str]:
             b = s["box"]
             e0, e1 = (b["y"] + EYE_BAND[0] * b["h"]) * h, (b["y"] + EYE_BAND[1] * b["h"]) * h
             ov = max(0.0, min(top + ch, e1) - max(top, e0))
-            bands.append(f"eyes y {e0:.0f}–{e1:.0f} px → {'overlaps them by ' + format(ov, '.0f') + ' px' if ov else 'clear of them'}")
-        line += ("; faces on screen: " + "; ".join(sorted(set(bands)))) if bands else "; no face found on screen during it"
+            bands.append(f"eyes y {e0:.0f}–{e1:.0f} px" + ("" if not laid_out else
+                         f" → {'overlaps them by ' + format(ov, '.0f') + ' px' if ov else 'clear of them'}"))
+        line += ("; faces on screen: " + "; ".join(sorted(set(bands))[:4])) if bands else "; no face found on screen during it"
         if t.get("face_overlap"):
             line += ". Layout found no spot clear of every face."
         out.append(line + f" (frame {w}×{h})")
@@ -157,7 +162,7 @@ def overlap_lines(ws, gates: list[qa.GateResult]) -> list[str]:
             out.append(f"- Captions at {at}: the gate measured caption pixels on more than {qa.FACE_OVERLAP_MAX:.0%} of the face box"
                        + (f" x {px(s['box'])[0]}–{px(s['box'])[2]}, y {px(s['box'])[1]}–{px(s['box'])[3]} px" if s else " (no face box at that time)")
                        + "; check the contact sheet: hair or chin under a caption is not covering the face.")
-    return out or ["- No title or face-related finding."]
+    return out or ["- No title on screen, and no caption-over-face finding."]
 
 
 def _tc_s(tc: str) -> float:

@@ -82,6 +82,14 @@ def test_review_input_title_boxes_numbers_and_never_crashes(tmp_path):
     assert "card y 290–404 px (font 70 px)" in md and "eyes y 691–950 px → clear of them" in md
     assert "Captions at 0:01.00" in md and "x 324–756, y 576–1152 px" in md
     assert "Number hook_title.text “40 g” (unspoken): said around it: “How much sugar”" in md
+    props = json.loads(ws.path("render", "overlay.props.json").read_text())
+    props["titles"] = [{"text": "Older render", "start_f": 0, "end_f": 60, "layer": "front"}]  # laid out before `top` was logged
+    atomic_write_json(ws.path("render", "overlay.props.json"), props)
+    line = next(x for x in _input(ws, []).splitlines() if "Older render" in x)
+    assert "card position not recorded on this render" in line and "eyes y 691–950 px" in line and "clear of them" not in line
+    props["titles"] = []
+    atomic_write_json(ws.path("render", "overlay.props.json"), props)
+    assert "No title on screen, and no caption-over-face finding." in _input(ws, [])
     ws.path("render", "overlay.props.json").write_text("{broken")
     ws.path("perception", "words.json").write_text("{broken")
     assert "no overlay layout" in _input(ws, gates)  # older or odd projects degrade, QA goes on

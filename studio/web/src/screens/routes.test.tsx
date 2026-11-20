@@ -270,8 +270,14 @@ describe("adjust validation display (FR-8, AC-12)", () => {
     fireEvent.keyDown(window, { key: "2" });
     expect(await screen.findByText("All snippets answered", undefined, T)).toBeInTheDocument();
     expect(screen.getByText("3 of 3 answered")).toBeInTheDocument();
-    const got = await api.cutCheck();
+    let got = await api.cutCheck();
     expect(got.snippets.map((s) => s.answer)).toEqual(["clipped", "fine", "click"]);
+    fireEvent.click(screen.getByRole("button", { name: "Go through them again" }));
+    expect(await screen.findByText("Snippet 1 of 3", undefined, T)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "3" });
+    expect(await screen.findByText("Snippet 2 of 3", undefined, T)).toBeInTheDocument(); // a re-answer steps on, not back to "done"
+    got = await api.cutCheck();
+    expect(got.snippets[0].answer).toBe("fine");
   });
 
   it("the cut check explains how to prepare it when nothing exists", async () => {
