@@ -414,7 +414,8 @@ def review_view(ws: Path) -> dict | None:
         return None
     return {"summary": r.get("summary", ""), "sendable": r.get("sendable"), "strengths": r.get("strengths", []),
             "issues": [{"at": i.get("at") or "", "category": i.get("category", ""), "text": i.get("problem", ""),
-                        "severity": i.get("severity"), "fix": i.get("fix", "")} for i in r.get("issues", [])]}
+                        "severity": i.get("severity"), "fix": i.get("fix", ""), "evidence": i.get("evidence", ""),
+                        "confidence": i.get("confidence") or "seen"} for i in r.get("issues", [])]}  # §4; older reviews: seen
 
 
 def media_view(ws: Path) -> dict:

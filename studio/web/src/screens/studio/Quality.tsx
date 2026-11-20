@@ -397,6 +397,10 @@ export default function Quality() {
               <p className="text-fg-secondary">Blind A/B of free sound-effect, music and voice models against what we have today, before any of them is used in a reel.</p>
               <Link to="/studio/listening" className="mt-3 inline-flex text-ui text-info underline">Open the listening test</Link>
             </Panel>
+            <Panel title="Cut check">
+              <p className="text-fg-secondary">Blind: is each cut of the gold reels clipped, a click, or fine? Your answers set the clean-cut rule.</p>
+              <Link to="/studio/cutcheck" className="mt-3 inline-flex text-ui text-info underline">Open the cut check</Link>
+            </Panel>
           </div>
         </div>
       )}

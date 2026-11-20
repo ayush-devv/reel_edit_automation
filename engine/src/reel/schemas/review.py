@@ -33,6 +33,13 @@ class FixTarget(str, Enum):
     owner = "owner"  # cannot be fixed by re-editing (footage, missing info)
 
 
+class Confidence(str, Enum):
+    """How the Reviewer knows (priorities-design §4). Only `seen` / `measured` blockers and majors put a reel on Hold."""
+    seen = "seen"  # visible or audible in a contact sheet, cut strip or the read-back
+    measured = "measured"  # rests on a number in qa/review_input.md (sound level, pixel box, count, timing)
+    inferred = "inferred"  # reasoned, with nothing in the frames, strips or numbers showing it
+
+
 class ReviewIssue(_Strict):
     id: str
     severity: Severity
@@ -41,6 +48,10 @@ class ReviewIssue(_Strict):
     problem: str
     fix_target: FixTarget
     fix: str  # concrete instruction for the Editor (or the owner)
+    # Defaults only load reviews written before these fields existed (decide.schema makes them required for Claude);
+    # a missing confidence counts as "seen", so those reviews keep today's verdict.
+    evidence: str = ""  # which strip, frame or measurement it rests on, e.g. "qa/cuts/cut_004.png, out level −22 dB"
+    confidence: Confidence = Confidence.seen
 
 
 class RubricCheck(_Strict):

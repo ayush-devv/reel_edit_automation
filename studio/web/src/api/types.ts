@@ -210,6 +210,9 @@ export interface ReviewIssue {
   text: string;
   severity: "blocker" | "major" | "minor" | null;
   fix: string;
+  /** §4: what the issue rests on, and how the Reviewer knows ("inferred" never holds the reel). Absent on older engines. */
+  evidence?: string;
+  confidence?: "seen" | "measured" | "inferred";
 }
 
 export interface Version {
@@ -480,6 +483,38 @@ export interface Lab {
     samples: number;
     latest: { at: string; summary: Record<string, Record<string, number | string | null>> | null } | null;
   };
+}
+
+/** §2a: why the owner would (not) post a reel. Fixed set; the engine validates it. */
+export type LabelReason = "hook" | "story" | "pacing" | "cuts_audio" | "captions" | "graphics" | "look" | "sound_music" | "other";
+export interface OwnerLabel {
+  sendable: boolean;
+  reasons: LabelReason[];
+  note: string;
+}
+export interface OwnerLabelView {
+  /** null before the first answer. */
+  label: OwnerLabel | null;
+  reasons: LabelReason[];
+  reason_text: Record<LabelReason, string>;
+}
+
+/** §1c cut check: blind snippets (the old gate's and the new rule's calls stay in the engine). */
+export type CutAnswer = "clipped" | "click" | "fine";
+export interface CutSnippet {
+  id: string;
+  project: string;
+  /** Path inside eval/cutcheck, for cutCheckMediaUrl. */
+  file: string;
+  answer: CutAnswer | null;
+}
+export interface CutCheck {
+  /** false: nothing prepared yet (`reel cutcheck prepare …`). */
+  ready: boolean;
+  created: number | null;
+  snippets: CutSnippet[];
+  answered: number;
+  total: number;
 }
 
 /** G2.5 listening test: blind pairs (no model names) and, once votes exist, the per-model result. */

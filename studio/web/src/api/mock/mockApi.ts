@@ -2,7 +2,8 @@
 // simulator so the live view, the queue and the job-driven screens behave like the real thing.
 import type { Api, JobRef } from "../api";
 import { ApiError } from "../errors";
-import { STAGES, type AdjustKind, type BrandEntry, type ClipCandidate, type Job, type JobStatus, type Project, type ProjectSummary, type ReviewLink, type ReviewNote, type SseEvent, type Stage } from "../types";
+import { LABEL_REASONS, LABEL_REASON_TEXT } from "../../lib/labels";
+import { STAGES, type AdjustKind, type BrandEntry, type ClipCandidate, type CutAnswer, type Job, type JobStatus, type OwnerLabel, type Project, type ProjectSummary, type ReviewLink, type ReviewNote, type SseEvent, type Stage } from "../types";
 import { parseNotes } from "../../lib/notes";
 import { validateAdjust } from "../../lib/adjust";
 import { BRANDS, COSTS, HEALTH, LAB, LIBRARIES, PACKAGE, SETTINGS, makeProjects, makeTimeline } from "./fixtures";
@@ -26,6 +27,9 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
   let timer: ReturnType<typeof setInterval> | null = null;
   let jobSeq = 100;
   const listenPairs = new Map<string, { id: string; prompt: string; A: string; B: string; done: boolean }[]>();
+  const ownerLabels = new Map<string, OwnerLabel>();
+  const cutSnippets = [1, 2, 3].map((n) => ({ id: `gold-a:0${n}`, project: "gold-a", file: `gold-a/0${n}.mp4` }));
+  const cutVotes = new Map<string, CutAnswer>();
 
   const now = () => Date.now() / 1000;
   const makeJob = (project: string, kind: string, label: string, status: JobStatus = "running"): Job => ({
@@ -429,8 +433,15 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
       if (!l) throw new ApiError(404, "no such link");
       l.state = "revoked";
     },
-    async label() {
+    async label(id, sendable, reasons, note) {
       await guard();
+      must(id);
+      ownerLabels.set(id, { sendable, reasons: [...reasons], note });
+    },
+    async ownerLabel(id) {
+      await guard();
+      must(id);
+      return { label: clone(ownerLabels.get(id) ?? null), reasons: [...LABEL_REASONS], reason_text: { ...LABEL_REASON_TEXT } };
     },
     async clientStyle(client) {
       await guard();
@@ -570,6 +581,17 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
       p.done = true;
     },
     listeningMediaUrl: () => "",
+    async cutCheck() {
+      await guard();
+      const snippets = cutSnippets.map((s) => ({ ...s, answer: cutVotes.get(s.id) ?? null }));
+      return { ready: true, created: 1795000000, snippets, answered: snippets.filter((s) => s.answer).length, total: snippets.length };
+    },
+    async voteCutCheck(id, answer) {
+      await guard();
+      if (!cutSnippets.some((s) => s.id === id)) throw new ApiError(400, `no snippet ${id} in the cut check`);
+      cutVotes.set(id, answer);
+    },
+    cutCheckMediaUrl: () => "",
     async setGateMode(gate, mode) {
       await guard();
       const g = LAB.calibration?.gates.find((x) => x.name === gate);

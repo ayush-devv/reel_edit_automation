@@ -113,7 +113,8 @@ type JobRef = { job: Job };   // what every POST that starts work returns; SSE `
 | GET | /api/projects/{id}/package | — | `{ files: PackageFile[], warnings: string[] }` (FR-9, below) |
 | GET | /api/projects/{id}/package.zip | `?token=` | a zip of `export/package/` |
 | POST | /api/projects/{id}/delivered | `{ delivered?: boolean }` (default `true`; `false` clears it) | 204; sets `delivered_at` (FR-9) |
-| POST | /api/projects/{id}/label | `{ sendable: boolean, reason: string }` | 204 (the owner's "Would you post this?", ADR-0033 §3); writes `qa/owner_label.json` like `reel label` |
+| GET | /api/projects/{id}/label | — | `{ label: {sendable, reasons, note} \| null, reasons: string[], reason_text }` (§2a): the stored label and the reasons to choose from |
+| POST | /api/projects/{id}/label | `{ sendable: boolean, reasons?: ("hook"\|"story"\|"pacing"\|"cuts_audio"\|"captions"\|"graphics"\|"look"\|"sound_music"\|"other")[], note?: string }` | 204 (the owner's "Would you post this?", ADR-0033 §3); writes `qa/owner_label.json` like `reel label --reasons`, and a copy without media to `<eval root>/labels/<id>.json` (`$REEL_EVAL_ROOT`, else the repo's `eval/`). 400 on an unknown reason. The older body `{ sendable, reason }` still works (`reason` = the note) |
 | GET | /api/libraries | — | `Libraries` (below, FR-10) |
 | GET | /api/libraries/{kind}/{id}/media | `?token=`; Range; `kind` = `sfx \| music \| broll` | the indexed file (play buttons). 404 when the id isn't indexed or its file isn't on this Mac |
 | POST | /api/libraries/index | `{ kind: "sfx" \| "music", folder, source, license, replace?: boolean }` | `JobRef` |
@@ -136,6 +137,9 @@ type JobRef = { job: Job };   // what every POST that starts work returns; SSE `
 | POST | /api/listening/{set}/prepare | — | `JobRef` (`reel listen prepare`) |
 | POST | /api/listening/{set}/vote | `{ pair, choice: "A" \| "B" \| "tie", usable_a, usable_b }` | 204 |
 | GET | /api/listening/{set}/media/{path} | `?token=` | a rendered file of that set only |
+| GET | /api/cutcheck | — | `{ ready, created, snippets: {id, project, file, answer \| null}[], answered, total }` (§1c): blind snippets from `<eval root>/cutcheck/manifest.json` (`reel cutcheck prepare`), in a fixed hashed order; never the old gate's or new rule's call. `ready: false` before any manifest |
+| POST | /api/cutcheck/vote | `{ id, answer: "clipped" \| "click" \| "fine" }` | 204; writes `<eval root>/cutcheck/results.json` `{votes: [{id, answer, at}]}`, a re-vote replaces the earlier one. 400 for an id not in the manifest |
+| GET | /api/cutcheck/media/{file} | `?token=` | a snippet the manifest lists, inside `eval/cutcheck/` only (range requests supported) |
 | GET | /api/projects/{id}/review-links | — | `{ links, notes, ready, choices: { checkin: {at, yes, note, name} \| null, hook: {at, option, name} \| null } }`. `ready` = something to show the client: a render, an open story check-in or a pending hook A/B. `choices` = the client's latest answers to what is open now (stamped: an answer to an older check-in or preview set is dropped). With an active link, this route also refreshes the watermarked copies (owner side only) |
 | POST | /api/projects/{id}/review-links | `{ hours }` | the link; 409 when there's nothing to show yet |
 | GET | /r/{link} | no token (the link is the key) | the client page: the reel + notes once rendered; before that the hook A/B pick and/or the story check-in (summary, lines, suggestions as tick boxes, a note; the engine's reasons stay internal); otherwise "the edit is in progress". 410 when expired or turned off |

@@ -23,6 +23,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from reel import config
+from reel import labels as labels_mod
 from reel.studio import auth, catalog, costs, events, projects, review_links
 from reel.studio.jobs import ESTIMATE_GB, JobConflict, JobManager, estimate_render_gb, estimate_run_gb
 from reel.studio.settings import MAX_JOBS_LIMIT, Settings, apply_prefs, load_prefs, save_prefs
@@ -134,6 +135,11 @@ class VoteBody(BaseModel):
     usable_b: bool = False
 
 
+class CutVoteBody(BaseModel):
+    id: str = Field(min_length=1, max_length=300)
+    answer: Literal["clipped", "click", "fine"]
+
+
 class GateModeBody(BaseModel):
     mode: Literal["warn", "block"]
 
@@ -146,7 +152,9 @@ class MakeClipsBody(BaseModel):
 
 class LabelBody(BaseModel):
     sendable: bool
-    reason: str = Field(default="", max_length=4000)
+    reasons: list[Literal[labels_mod.REASONS]] = Field(default_factory=list, max_length=len(labels_mod.REASONS))  # type: ignore[valid-type]
+    note: str = Field(default="", max_length=labels_mod.MAX_NOTE)
+    reason: str = Field(default="", max_length=labels_mod.MAX_NOTE)  # older web app: the free note
 
 
 class IndexBody(BaseModel):
@@ -238,6 +246,10 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         if ws is None:
             raise ApiError(404, f"no project {pid!r}")
         return ws
+
+    def eval_root() -> Path:
+        """Labels and the cut check live here: $REEL_EVAL_ROOT, else the eval folder next to the manifest (repo eval/)."""
+        return labels_mod.eval_root(s.eval_manifest.parent)
 
     def cli(*args) -> list[str]:
         return [s.python, "-m", "reel.cli", *[str(a) for a in args]]
@@ -715,10 +727,18 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
                                    est_gb=estimate_render_gb(None), label="Edit"))
         return {"made": [p.name for p in made], "jobs": jobs}
 
+    @app.get("/api/projects/{pid}/label")
+    def label_get(pid: str):
+        """The owner's label of this reel (`label` null before the first answer) and the reasons to choose from."""
+        return {"label": labels_mod.read(ws_of(pid)), "reasons": list(labels_mod.REASONS), "reason_text": labels_mod.REASON_TEXT}
+
     @app.post("/api/projects/{pid}/label", status_code=204)
     def label(pid: str, body: LabelBody):
         ws = ws_of(pid)
-        atomic_write_json(ws / "qa" / "owner_label.json", {"sendable": body.sendable, "note": body.reason})  # as `reel label`
+        try:  # as `reel label`; the copy without media goes to <eval root>/labels/<pid>.json
+            labels_mod.write(ws, body.sendable, body.reasons, body.note or body.reason, eval_dir=eval_root())
+        except labels_mod.LabelError as exc:
+            raise ApiError(400, str(exc)) from exc
         delivered = bool(projects.studio_meta(ws).get("delivered"))
         _client_memory(ws, "owner_sendable" if body.sendable else ("delivered" if delivered else None))
         return Response(status_code=204)
@@ -951,6 +971,36 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         f = (listen.ROOT / path).resolve()
         if "\x00" in path or not f.is_relative_to(base) or not f.is_file() or f.suffix.lower() not in (".wav", ".mp3", ".ogg", ".flac", ".m4a", ".aiff"):
             raise ApiError(404, "no such listening file")
+        return FileResponse(f)
+
+    # -------------------------------------------------------------- cut check (§1c): blind Clipped / Click / Fine
+
+    def cutcheck_root() -> Path:
+        return eval_root() / "cutcheck"
+
+    @app.get("/api/cutcheck")
+    def cutcheck():
+        from reel.studio import cutcheck_page
+
+        return cutcheck_page.listing(cutcheck_root())
+
+    @app.post("/api/cutcheck/vote", status_code=204)
+    def cutcheck_vote(body: CutVoteBody):
+        from reel.studio import cutcheck_page
+
+        try:
+            cutcheck_page.vote(cutcheck_root(), body.id, body.answer)
+        except cutcheck_page.CutCheckError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return Response(status_code=204)
+
+    @app.get("/api/cutcheck/media/{path:path}")
+    def cutcheck_media(path: str):
+        from reel.studio import cutcheck_page
+
+        f = cutcheck_page.media_file(cutcheck_root(), path)
+        if f is None:
+            raise ApiError(404, "no such cut-check snippet")
         return FileResponse(f)
 
     @app.get("/api/costs")

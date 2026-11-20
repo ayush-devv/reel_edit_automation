@@ -417,7 +417,7 @@ def test_brands_crud_and_label(env):
     assert c.get("/api/brands/..%2fx").status_code == 404
     ws = make_project(env["root"])
     assert c.post("/api/projects/p1/label", json={"sendable": False, "reason": "captions"}).status_code == 204
-    assert json.loads((ws / "qa" / "owner_label.json").read_text()) == {"sendable": False, "note": "captions"}
+    assert json.loads((ws / "qa" / "owner_label.json").read_text()) == {"sendable": False, "reasons": [], "note": "captions"}  # older web app
 
 
 def test_upload_rejects_non_video_and_queues_run(env):

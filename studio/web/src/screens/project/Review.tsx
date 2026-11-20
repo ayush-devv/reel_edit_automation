@@ -4,12 +4,13 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useApi } from "../../api/context";
 import { friendlyError } from "../../api/errors";
-import type { Project, ProofWord, ReviewIssue } from "../../api/types";
+import type { LabelReason, Project, ProofWord, ReviewIssue } from "../../api/types";
 import { Icon } from "../../components/icons";
 import { PhonePreview } from "../../components/Player";
 import { Button, cx, Loading, Mono, Notice, Panel, TextInput } from "../../components/ui";
 import { useQuery } from "../../hooks/useQuery";
 import { gateLabel, tcToSeconds } from "../../lib/format";
+import { LABEL_REASONS, LABEL_REASON_TEXT } from "../../lib/labels";
 import { isJobTerminal } from "../../lib/status";
 import { useReelPlayer, type ReelPlayer } from "../../lib/reelPlayer";
 import { NotYet, useProject } from "./ProjectLayout";
@@ -169,6 +170,9 @@ function ReviewerNotes({ issues, summary, onSeek }: { issues: ReviewIssue[]; sum
                   <span className={SEV_TEXT[i.severity ?? "minor"]}>{cap(i.severity ?? "note")}</span>
                   <span className="text-fg-muted">·</span>
                   <span className="text-fg-secondary">{i.category}</span>
+                  {i.confidence === "inferred" && (
+                    <span className="text-fg-muted" title="No frame, strip or measurement shows it, so it does not hold the reel">· inferred, not blocking</span>
+                  )}
                   {i.at ? (
                     <button type="button" onClick={() => onSeek(tcToSeconds(i.at))} className="ml-auto max-w-[50%] truncate font-mono text-mono text-info hover:underline" title={i.at} aria-label={`Jump to ${i.at}`}>
                       {i.at.replace(/^00:/, "")}
@@ -179,6 +183,7 @@ function ReviewerNotes({ issues, summary, onSeek }: { issues: ReviewIssue[]; sum
                 </div>
                 <p className="mt-1 text-fg-primary">{i.text}</p>
                 {i.fix && <p className="mt-1 text-meta text-fg-secondary">Suggested fix: {i.fix}</p>}
+                {i.evidence && <p className="mt-1 text-meta text-fg-muted">Evidence: {i.evidence}</p>}
               </div>
             </li>
           ))}
@@ -226,24 +231,54 @@ function Gates({ p }: { p: Project }) {
 
 function LabelControl({ p }: { p: Project }) {
   const api = useApi();
+  const stored = useQuery(() => api.ownerLabel(p.id), [api, p.id]);
   const [answer, setAnswer] = useState<boolean | null>(null);
+  const [reasons, setReasons] = useState<LabelReason[]>([]);
   const [reason, setReason] = useState("");
   const [saved, setSaved] = useState(false);
+  const [dirty, setDirty] = useState(false);
   const [err, setErr] = useState<string | null>(null);
+  const loaded = stored.data?.label;
+  useEffect(() => {
+    // A label saved earlier (here or with `reel label`) is shown again, reasons and note included.
+    if (!loaded) return;
+    setAnswer(loaded.sendable);
+    setReasons(loaded.reasons);
+    setReason(loaded.note);
+    setDirty(false);
+  }, [loaded]);
+  const choices = stored.data?.reasons ?? LABEL_REASONS;
+  const text = stored.data?.reason_text ?? LABEL_REASON_TEXT;
   async function save(v: boolean) {
     setAnswer(v);
     setErr(null);
     try {
-      await api.label(p.id, v, reason);
+      await api.label(p.id, v, reasons, reason);
       setSaved(true);
+      setDirty(false);
     } catch (e) {
       setErr(friendlyError(e));
     }
   }
+  const toggle = (r: LabelReason, on: boolean) => {
+    setReasons((cur) => choices.filter((c) => (c === r ? on : cur.includes(c))));
+    setDirty(true);
+    setSaved(false);
+  };
   return (
     <Panel title="Would you post this?">
       <p className="mb-3 text-fg-secondary">Your answer trains the Reviewer’s calibration (Quality lab).</p>
-      <TextInput aria-label="Why (optional)" placeholder="Why? (optional)" value={reason} onChange={(e) => setReason(e.target.value)} />
+      <p className="mb-2 text-meta text-fg-primary">What’s wrong? Tick every problem on a No (optional on a Yes, for small issues). Never tick what was good.</p>
+      <fieldset aria-label="What's wrong" className="mb-3 grid grid-cols-2 gap-x-4 gap-y-1">
+        {choices.map((r) => (
+          <label key={r} className="flex items-center gap-2 text-meta text-fg-secondary">
+            <input type="checkbox" className="accent-signal" checked={reasons.includes(r)} onChange={(e) => toggle(r, e.target.checked)} />
+            {text[r] ?? r}
+          </label>
+        ))}
+      </fieldset>
+      <TextInput aria-label="Why (optional)" placeholder="Why? (optional)" value={reason}
+                 onChange={(e) => { setReason(e.target.value); setDirty(true); setSaved(false); }} />
       <div className="mt-3 flex items-center gap-2">
         {/* A chosen answer is selection, not an action: graphite with a stronger edge, not amber. */}
         <Button icon="check" onClick={() => save(true)} aria-pressed={answer === true} className={answer === true ? "border-fg-secondary bg-bg-high" : undefined}>
@@ -252,7 +287,11 @@ function LabelControl({ p }: { p: Project }) {
         <Button icon="x" onClick={() => save(false)} aria-pressed={answer === false} className={answer === false ? "border-fg-secondary bg-bg-high" : undefined}>
           No
         </Button>
+        {answer !== null && dirty && (
+          <Button variant="primary" onClick={() => save(answer)}>Save reasons</Button>
+        )}
         {saved && <span className="text-label text-st-sendable">Saved</span>}
+        {!saved && !dirty && loaded && <span className="text-label text-fg-muted">Labelled {loaded.sendable ? "Yes" : "No"}</span>}
         {err && <span className="text-meta text-st-fail">{err}</span>}
       </div>
     </Panel>
