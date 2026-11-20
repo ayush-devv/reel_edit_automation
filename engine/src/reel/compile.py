@@ -148,6 +148,31 @@ def snap_off_camera_cuts(start_us: int, end_us: int, group: list[Word], cuts_us:
     return start_us, end_us
 
 
+def continuous_join(prev: tuple, first: list, it, clip_words: list[Word], pos: dict[int, int],
+                    edges: dict[int, tuple[int, int]] | None, max_pause_us: int, fps: Fraction, plain: set[str]) -> tuple[tuple, list]:
+    """Two kept lines that sit back to back in the source, with a pause no longer than the story's own pause limit
+    between them, play as one continuous take. Each side computed its edge on its own (breath pads, the neighbour's
+    heard edge) and heard edges overlap, so the edges used to miss each other by a few frames: a sliver of speech was
+    deleted (a click, a stutter) or played twice (an echo). They now share one frame, midway between the two words'
+    ASR times (render does not fade the sound at such a join). `prev` is the previous span (item, shot no., in_f,
+    out_f, first word, last word); `first` this line's first shot [in_f, out_f, first word, last word]."""
+    p_it, p_n, p_in, p_out, p_w0, p_w1 = prev
+    if p_it.clip != it.clip or p_it.id not in plain or it.id not in plain or first[2] not in pos or p_w1 not in pos:
+        return prev, first
+    if pos[first[2]] != pos[p_w1] + 1:
+        return prev, first
+    a, b = clip_words[pos[p_w1]], clip_words[pos[first[2]]]
+    heard = (edges or {})
+    gap = heard.get(b.i, (b.start_us, b.end_us))[0] - heard.get(a.i, (a.start_us, a.end_us))[1]
+    if max_pause_us and gap > max_pause_us:  # a real pause the story trims: a normal cut
+        return prev, first
+    boundary_us = b.start_us if a.end_us >= b.start_us else (a.end_us + b.start_us) // 2
+    f = tb.us_to_frame(boundary_us, fps, mode="round")
+    if not p_in < f < first[1]:
+        return prev, first
+    return (p_it, p_n, p_in, f, p_w0, p_w1), [f, first[1], first[2], first[3]]
+
+
 def _source_range(item_words: list[Word], clip_words: list[Word], clip: ClipInfo,
                   edges: dict[int, tuple[int, int]] | None = None) -> tuple[int, int]:
     """Cut points: heard speech edges (step 4 snapping) when known, else ASR edges; plus a breath,
@@ -437,6 +462,8 @@ def compile_timeline(
     # ---- base clips: word ranges → mezzanine frames → output grid. A line with long inner pauses
     # becomes several shots (pause tightening); every shot keeps its own words for provenance.
     max_pause_us = max(0, story.max_pause_ms) * 1000
+    # items whose picture and sound play at normal speed with no freeze: only these can continue seamlessly into the next
+    plain = {it.id for it in story.items} - ({sp.item for sp in finish.speeds} | {h.item for h in finish.holds} if finish else set())
     spans = []  # (item, shot no., in_f, out_f, first word, last word)
     for it in story.items:
         clip = clips.get(it.clip)
@@ -463,6 +490,8 @@ def compile_timeline(
                 shots[-1][1], shots[-1][3] = max(out_f, shots[-1][1]), group[-1].i
             else:
                 shots.append([in_f, out_f, group[0].i, group[-1].i])
+        if spans:
+            spans[-1], shots[0] = continuous_join(spans[-1], shots[0], it, cw, pos, edges, max_pause_us, fps, plain)
         spans += [(it, n, a, b, w0, w1) for n, (a, b, w0, w1) in enumerate(shots)]
     # validator: non-speech items only, 0.25–4×; a ramp uses its average rate for the length and word mapping
     rate = {sp.item: 1.0 / ramp_factor(sp.rate, sp.ramp_to) for sp in finish.speeds}

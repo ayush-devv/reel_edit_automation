@@ -394,6 +394,18 @@ def duck_expr(regions_f: list[list[int]], fps: Fraction, depth_db: float, attack
     return f"pow(10,-{depth_db:.2f}*({d})/20)"
 
 
+def continuous_joins(base: list) -> set[int]:
+    """Indexes k of base clips whose sound picks up exactly where clip k-1's stopped (same source, same instant,
+    normal speed, no freeze): compile.continuous_join made them one take, so the voice must not fade out and in there."""
+    out = set()
+    for k in range(1, len(base)):
+        a, b = base[k - 1], base[k]
+        if (a.asset == b.asset and a.src_out_us == b.src_in_us and not a.hold_f
+                and a.speed == b.speed == 1.0 and not a.speed_to and not b.speed_to):
+            out.add(k)
+    return out
+
+
 def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = None, crf: int = CRF,
                   room_tone: dict[str, tuple[int, int, float]] | None = None, finish_audio: bool = True,
                   luts: dict[str, Path] | None = None, stems_dir: Path | None = None, scenes: dict | None = None,
@@ -480,6 +492,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         a_label[k] = labels
 
     bounds = tb.audio_bounds(tb.layout_segments([c.dur_f for c in base]), fps)
+    joins = continuous_joins(base)  # clip k continues clip k-1's sound with no gap: no fade there (a dip would tick)
     concat_in, rt_in = [], []
     for k, (c, (s0, s1)) in enumerate(zip(base, bounds)):
         w, h = sizes[c.asset]
@@ -520,8 +533,9 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         gain = f",volume={a.gain_db}dB" if a.gain_db else ""
         src_n = round(content * a.speed)
         tempo = "".join(f",atempo={f:.6f}" for f in atempo_chain(a.speed)) + f",atrim=end_sample={content}" if a.speed != 1.0 else ""
+        fades = ",".join(([] if k in joins else [f"afade=t=in:d={EDGE_FADE_S}"]) + ([] if k + 1 in joins else [f"afade=t=out:st={fade_out:.6f}:d={EDGE_FADE_S}"]))
         graph.append(f"[{a_label[voice_src[c.asset]].pop(0)}]atrim=start_sample={start}:end_sample={start + src_n},asetpts=PTS-STARTPTS{tempo},"
-                     f"afade=t=in:d={EDGE_FADE_S},afade=t=out:st={fade_out:.6f}:d={EDGE_FADE_S}{gain},apad=whole_len={n}[a{k}]")
+                     f"{fades + ',' if fades else ''}{gain.lstrip(',')}{',' if gain else ''}apad=whole_len={n}[a{k}]")
         concat_in.append(f"[v{k}][a{k}]")
         if room_tone:
             if c.asset in room_tone:
