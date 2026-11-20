@@ -111,6 +111,21 @@ def test_plan_check_sends_clear_mismatches_back_and_only_warns_otherwise():
                 if i.code.startswith("number_")]
 
 
+def test_a_counter_must_land_on_a_spoken_number():
+    """Gold reel Huberman GLP: a "~33% lean mass" counter for "about a third", counting up through 29%. A counter
+    whose number nobody says is an error (sent back to the Editor); a card with one stays a warning."""
+    from test_plan_compile import IDX, WORDS, _finish, _story  # k01 says "… tell you the one trick to save money …"
+
+    from reel.validate import errors, validate_finish
+
+    story = _story()
+    bad = validate_finish(_finish(graphics=[_card("~{n}% lean mass", kind="counter", value=33.0, item="k01", a=9, b=11)]), story, WORDS, IDX)
+    assert [i.code for i in errors(bad) if "unspoken" in i.code] == ["counter_unspoken"]
+    assert "keyword_card" in [i for i in bad if i.code == "counter_unspoken"][0].fix
+    card = validate_finish(_finish(graphics=[_card("33% lean mass", item="k01", a=9, b=11)]), story, WORDS, IDX)
+    assert [(i.code, i.severity) for i in card if "unspoken" in i.code] == [("number_unspoken", "warning")]
+
+
 def test_numbers_gate_is_a_warning_by_default():
     from test_plan_compile import WORDS, _finish, _story
 

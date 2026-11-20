@@ -164,7 +164,7 @@ def _g(id_, kind, frm, to, **kw):
 GRAPHICS = [
     _g("g1", "emoji_pop", 7, 8, emoji="🔥", position="upper_right"),
     _g("g2", "keyword_card", 9, 10, text="one trick", style="pill"),
-    _g("g3", "counter", 11, 13, text="₹{n} saved", value=12500),
+    _g("g3", "counter", 11, 13, text="{n} trick", value=1),  # "the one trick": a counter lands on a number that is said
     _g("g4", "callout", 7, 9, style="circle", position="face", text="me"),
     _g("g5", "progress_bar", 7, 7),
     _g("g6", "cta_card", 0, 4, item="k03", text="Follow for more", style="card"),

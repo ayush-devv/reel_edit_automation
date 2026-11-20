@@ -443,12 +443,19 @@ def number_checks(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[t
 
 
 def number_issues(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
-    """A clear mismatch is an error (the Editor fixes it before any render); a number nobody says nearby is a warning."""
+    """A clear mismatch is an error (the Editor fixes it before any render); a number nobody says nearby is a warning —
+    except on a counter: it exists to land on a number the speaker says, and its count-up flashes more numbers nobody
+    said (gold reel: "~33% lean mass" counting up through 29% for "about a third" in medical advice)."""
     out = []
     for path, shown, status, detail in number_checks(fin, story, words):
+        counter = path.startswith("graphics[") and fin.graphics[int(path[9:path.index("]")])].kind.value == "counter"
         if status == "mismatch":
             out.append(Issue("number_mismatch", path, f"“{shown}”: {'; '.join(detail)}.",
                              "Show the number the speaker says (or drop it): on-screen numbers must match the speech."))
+        elif counter:
+            out.append(Issue("counter_unspoken", path, f"“{shown}”: {'; '.join(detail)}.",
+                             "A counter must land on a number the speaker says, on the word that says it. When the speech has "
+                             "no exact number (\"about a third\"), drop the counter or use a keyword_card with the speaker's words."))
         else:
             out.append(Issue("number_unspoken", path, f"“{shown}”: {'; '.join(detail)}.",
                              "Check the number is right; on-screen numbers should echo what is said.", "warning"))
