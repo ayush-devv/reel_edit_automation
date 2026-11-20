@@ -76,9 +76,11 @@ def pop(t0=0, peak=115, settle=100):
 
 
 def check_draw():
+    """The ring pops in whole and the tick draws itself. (It used to sweep the ring round first: on Reels a ring
+    drawing itself reads as a loading spinner — gold reel Huberman GLP, "looks like buffering".)"""
     op = 45
-    ring = group([{"ty": "el", "p": static([0, 0]), "s": static([360, 360])}, stroke(24), trim(end=anim((0, 0), (14, 100)))], "ring")
-    tick = group([path([(-90, 0), (-25, 62), (100, -70)]), stroke(30), trim(end=anim((10, 0), (24, 100)))], "tick")
+    ring = group([{"ty": "el", "p": static([0, 0]), "s": static([360, 360])}, stroke(24)], "ring")
+    tick = group([path([(-90, 0), (-25, 62), (100, -70)]), stroke(30), trim(end=anim((5, 0), (16, 100)))], "tick")
     return comp("check_draw", [layer([ring, tick], op, s=pop())], op)
 
 
@@ -136,7 +138,7 @@ def heart_pop():
 
 
 PACK = {
-    "check_draw": (check_draw, "a ring and a check mark draw themselves, then settle", ["check", "done", "yes", "correct", "tick"]),
+    "check_draw": (check_draw, "a ring pops in and a check mark draws itself inside it", ["check", "done", "yes", "correct", "tick"]),
     "arrow_bounce": (arrow_bounce, "an arrow draws itself and bounces, pointing down", ["arrow", "point", "look", "down", "here"]),
     "pulse_ring": (pulse_ring, "three rings pulse outward and fade", ["pulse", "ring", "attention", "ping", "focus"]),
     "sparkle_burst": (sparkle_burst, "a four-point star flashes with rays bursting outward", ["sparkle", "burst", "wow", "highlight", "magic"]),

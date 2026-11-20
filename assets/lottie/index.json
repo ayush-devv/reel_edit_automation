@@ -404,8 +404,8 @@
         "social media",
         "twitch"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -1442,8 +1442,8 @@
         "youtube",
         "youtube-2"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -1968,8 +1968,8 @@
         "social media",
         "trello"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -1992,8 +1992,8 @@
         "dribbble",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -2066,8 +2066,8 @@
         "linkedin",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -2492,29 +2492,6 @@
     },
     {
       "aspect": "square",
-      "description": "a ring and a check mark draw themselves, then settle",
-      "duration_ms": 1500,
-      "file": "lottie/procedural/check_draw.json",
-      "fps": 30.0,
-      "height": 512,
-      "id": "lt_4d9daf49",
-      "licence_id": "owned",
-      "license": "owned",
-      "name": "check_draw",
-      "recolour": true,
-      "sha256": "e41fefebb64f75f32d37d8219a4bcb3f62f8dfab6c5204de33805d7a8fd6eddf",
-      "source": "reel procedural",
-      "tags": [
-        "check",
-        "done",
-        "yes",
-        "correct",
-        "tick"
-      ],
-      "width": 512
-    },
-    {
-      "aspect": "square",
       "description": "Git Merge (development icon)",
       "duration_ms": 1467,
       "file": "lottie/useanimations/git-merge.json",
@@ -2694,8 +2671,8 @@
         "gitlab",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -3219,8 +3196,8 @@
         "gaming",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -3768,6 +3745,29 @@
     },
     {
       "aspect": "square",
+      "description": "a ring pops in and a check mark draws itself inside it",
+      "duration_ms": 1500,
+      "file": "lottie/procedural/check_draw.json",
+      "fps": 30.0,
+      "height": 512,
+      "id": "lt_78a24213",
+      "licence_id": "owned",
+      "license": "owned",
+      "name": "check_draw",
+      "recolour": true,
+      "sha256": "1e3fe565acb9dfce9ca578ee5398b18488e7f52a0e1d2288ed4a9a5b8ccc4bfd",
+      "source": "reel procedural",
+      "tags": [
+        "check",
+        "done",
+        "yes",
+        "correct",
+        "tick"
+      ],
+      "width": 512
+    },
+    {
+      "aspect": "square",
       "description": "Book (content icon)",
       "duration_ms": 1133,
       "file": "lottie/useanimations/book.json",
@@ -4087,8 +4087,8 @@
         "framer",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -4157,8 +4157,8 @@
         "codesandbox",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -4230,8 +4230,8 @@
         "github",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -4753,8 +4753,8 @@
         "social media",
         "telegram"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -5693,8 +5693,8 @@
         "codepen",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -5892,8 +5892,8 @@
         "twitter-x",
         "x"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -5916,8 +5916,8 @@
         "chrome",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -5989,8 +5989,8 @@
         "instagram",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -6138,8 +6138,8 @@
         "behance",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -6463,8 +6463,8 @@
         "facebook",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -6825,8 +6825,8 @@
         "figma",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -7094,8 +7094,8 @@
         "pocket",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -7292,8 +7292,8 @@
         "social media",
         "youtube"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     },
     {
       "aspect": "square",
@@ -7540,8 +7540,8 @@
         "slack",
         "social media"
       ],
-      "width": 32,
-      "trademark": true
+      "trademark": true,
+      "width": 32
     }
   ]
 }
