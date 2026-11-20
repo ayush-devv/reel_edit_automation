@@ -68,7 +68,7 @@ def init_manifest(holdout: int = 6, *, auto_holdout: bool = False, seed: int = 7
                 "final": _rel(d / "final.mp4") if (d / "final.mp4").exists() else None,
                 "split": prev.get("split", "tuning"),
                 "genre": prev.get("genre") or brief.get("genre_hint"),
-                "language": prev.get("language") or brief.get("language"),
+                "language": prev.get("language") or src.get("language") or brief.get("language"),
                 "channel": prev.get("channel") or src.get("channel"),
             })
     if auto_holdout and not any(r["split"] == "holdout" for r in reels):
@@ -170,9 +170,11 @@ def run_eval(split: str = "tuning", *, allow_holdout: bool = False, work_root: P
 
     if split == "holdout" and not allow_holdout:
         raise HoldoutRefused("The holdout set is for release candidates only. Pass --holdout to confirm.")
+    from reel.evalh import manifest as manifest_mod
+
     if not MANIFEST.exists():
         init_manifest()
-    manifest = yaml.safe_load(MANIFEST.read_text()) or {}
+    manifest = manifest_mod.load(MANIFEST)  # language + split checked on every reel
     if split == "holdout":  # ADR-0031: the release check is locked until the holdout is complete
         hold = [r for r in manifest.get("reels", []) if r.get("split") == "holdout"]
         hing = [r for r in hold if r.get("language") in ("hi", "hinglish")]
