@@ -75,6 +75,23 @@ licences:
     ml_indexing_ok: true
     notes: Keep the project's LICENSE and any NOTICE file with redistributed code or weights. Outputs carry no licence terms of their own.
 
+  - id: stability-community
+    title: Stability AI Community License (Stable Audio 3 weights)
+    family: model-weights
+    url: https://stability.ai/license
+    text: stability-community-LICENSE.md  # + gemma-terms-LICENSE.md (T5Gemma text encoder, Gemma Terms of Use §3.2 use restrictions)
+    text_kind: official
+    retrieved: "2026-11-21"
+    aliases: ["^Stability AI Community"]
+    commercial_ok: true
+    notes: >-
+      Free while annual revenue (owner + affiliates) is under US$1M. COMMERCIAL USE NEEDS REGISTRATION at
+      https://stability.ai/community-license — owner to register and record the date here before any generated sound goes
+      into a client reel. Product credit "Powered by Stability AI" on a website/about page (not a per-reel credit); a NOTICE
+      file is required only if the weights themselves are redistributed (they never are). Generated audio carries no
+      per-file credit. Training data: AudioSparx (licensed) + Freesound CC0/CC-BY/CC-Sampling+ (attribution list published
+      by Stability). Weights stabilityai/stable-audio-3-optimized @ 30cb2644 (MLX sm-sfx bundle, sha256-verified).
+
   - id: pexels
     title: Pexels License
     family: platform-content
