@@ -23,6 +23,7 @@ from starlette.datastructures import UploadFile
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from reel import config
+from reel import labels as labels_mod
 from reel.studio import auth, catalog, costs, events, projects, review_links
 from reel.studio.jobs import ESTIMATE_GB, JobConflict, JobManager, estimate_render_gb, estimate_run_gb
 from reel.studio.settings import MAX_JOBS_LIMIT, Settings, apply_prefs, load_prefs, save_prefs
@@ -146,7 +147,9 @@ class MakeClipsBody(BaseModel):
 
 class LabelBody(BaseModel):
     sendable: bool
-    reason: str = Field(default="", max_length=4000)
+    reasons: list[Literal[labels_mod.REASONS]] = Field(default_factory=list, max_length=len(labels_mod.REASONS))  # type: ignore[valid-type]
+    note: str = Field(default="", max_length=labels_mod.MAX_NOTE)
+    reason: str = Field(default="", max_length=labels_mod.MAX_NOTE)  # older web app: the free note
 
 
 class IndexBody(BaseModel):
@@ -238,6 +241,10 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         if ws is None:
             raise ApiError(404, f"no project {pid!r}")
         return ws
+
+    def eval_root() -> Path:
+        """Labels and the cut check live here: $REEL_EVAL_ROOT, else the eval folder next to the manifest (repo eval/)."""
+        return labels_mod.eval_root(s.eval_manifest.parent)
 
     def cli(*args) -> list[str]:
         return [s.python, "-m", "reel.cli", *[str(a) for a in args]]
@@ -715,10 +722,18 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
                                    est_gb=estimate_render_gb(None), label="Edit"))
         return {"made": [p.name for p in made], "jobs": jobs}
 
+    @app.get("/api/projects/{pid}/label")
+    def label_get(pid: str):
+        """The owner's label of this reel (`label` null before the first answer) and the reasons to choose from."""
+        return {"label": labels_mod.read(ws_of(pid)), "reasons": list(labels_mod.REASONS), "reason_text": labels_mod.REASON_TEXT}
+
     @app.post("/api/projects/{pid}/label", status_code=204)
     def label(pid: str, body: LabelBody):
         ws = ws_of(pid)
-        atomic_write_json(ws / "qa" / "owner_label.json", {"sendable": body.sendable, "note": body.reason})  # as `reel label`
+        try:  # as `reel label`; the copy without media goes to <eval root>/labels/<pid>.json
+            labels_mod.write(ws, body.sendable, body.reasons, body.note or body.reason, eval_dir=eval_root())
+        except labels_mod.LabelError as exc:
+            raise ApiError(400, str(exc)) from exc
         delivered = bool(projects.studio_meta(ws).get("delivered"))
         _client_memory(ws, "owner_sendable" if body.sendable else ("delivered" if delivered else None))
         return Response(status_code=204)

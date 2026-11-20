@@ -2,7 +2,8 @@
 // simulator so the live view, the queue and the job-driven screens behave like the real thing.
 import type { Api, JobRef } from "../api";
 import { ApiError } from "../errors";
-import { STAGES, type AdjustKind, type BrandEntry, type ClipCandidate, type Job, type JobStatus, type Project, type ProjectSummary, type ReviewLink, type ReviewNote, type SseEvent, type Stage } from "../types";
+import { LABEL_REASONS, LABEL_REASON_TEXT } from "../../lib/labels";
+import { STAGES, type AdjustKind, type BrandEntry, type ClipCandidate, type Job, type JobStatus, type OwnerLabel, type Project, type ProjectSummary, type ReviewLink, type ReviewNote, type SseEvent, type Stage } from "../types";
 import { parseNotes } from "../../lib/notes";
 import { validateAdjust } from "../../lib/adjust";
 import { BRANDS, COSTS, HEALTH, LAB, LIBRARIES, PACKAGE, SETTINGS, makeProjects, makeTimeline } from "./fixtures";
@@ -26,6 +27,7 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
   let timer: ReturnType<typeof setInterval> | null = null;
   let jobSeq = 100;
   const listenPairs = new Map<string, { id: string; prompt: string; A: string; B: string; done: boolean }[]>();
+  const ownerLabels = new Map<string, OwnerLabel>();
 
   const now = () => Date.now() / 1000;
   const makeJob = (project: string, kind: string, label: string, status: JobStatus = "running"): Job => ({
@@ -429,8 +431,15 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
       if (!l) throw new ApiError(404, "no such link");
       l.state = "revoked";
     },
-    async label() {
+    async label(id, sendable, reasons, note) {
       await guard();
+      must(id);
+      ownerLabels.set(id, { sendable, reasons: [...reasons], note });
+    },
+    async ownerLabel(id) {
+      await guard();
+      must(id);
+      return { label: clone(ownerLabels.get(id) ?? null), reasons: [...LABEL_REASONS], reason_text: { ...LABEL_REASON_TEXT } };
     },
     async clientStyle(client) {
       await guard();

@@ -482,6 +482,20 @@ export interface Lab {
   };
 }
 
+/** §2a: why the owner would (not) post a reel. Fixed set; the engine validates it. */
+export type LabelReason = "hook" | "story" | "pacing" | "cuts_audio" | "captions" | "graphics" | "look" | "sound_music" | "other";
+export interface OwnerLabel {
+  sendable: boolean;
+  reasons: LabelReason[];
+  note: string;
+}
+export interface OwnerLabelView {
+  /** null before the first answer. */
+  label: OwnerLabel | null;
+  reasons: LabelReason[];
+  reason_text: Record<LabelReason, string>;
+}
+
 /** G2.5 listening test: blind pairs (no model names) and, once votes exist, the per-model result. */
 export type ListenSet = "sfx" | "music" | "voice";
 export interface ListenPair {

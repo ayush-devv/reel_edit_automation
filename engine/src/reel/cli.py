@@ -648,11 +648,15 @@ def _cmd_proof(args: argparse.Namespace) -> int:
 
 
 def _cmd_label(args: argparse.Namespace) -> int:
-    from reel.workspace import atomic_write_json
+    from reel import labels
 
     ws, _ = _load_ws(args.project)
-    atomic_write_json(ws.path("qa", "owner_label.json"), {"sendable": args.sendable == "yes", "note": args.note or ""})
-    print(f"labelled {ws.root.name}: sendable={args.sendable}")
+    try:
+        lab = labels.write(ws.root, args.sendable == "yes", args.reasons or "", args.note or "")
+    except labels.LabelError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    print(f"labelled {ws.root.name}: sendable={args.sendable}" + (f" reasons={','.join(lab['reasons'])}" if lab["reasons"] else ""))
     return 0
 
 
@@ -935,6 +939,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--project", required=True)
     p.add_argument("--sendable", required=True, choices=["yes", "no"])
     p.add_argument("--note")
+    p.add_argument("--reasons", help="comma-separated: hook,story,pacing,cuts_audio,captions,graphics,look,sound_music,other")
     p.set_defaults(func=_cmd_label)
 
     p = sub.add_parser("calibrate", help="Reviewer agreement + gate false-positive rates vs owner labels; --auto: pro finals + injected defects")
@@ -1039,6 +1044,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--pairwise", action="store_true", help="also judge ours vs the pro's reel, both orders (2 Claude calls per reel; 3b.2)")
     p.add_argument("--revisions", action="store_true", help="run the revision evals in eval/revisions/ (1 Claude call per case; 3b.3)")
     p.set_defaults(func=_cmd_eval)
+    __import__("reel.cli_quality", fromlist=["register"]).register(sub)  # `reel eval labels`, `reel calibrate reviewer`
 
     p = sub.add_parser("conformance", help="build the synthetic corpus and check S0 on it")
     p.add_argument("--out", default="projects/_conformance")

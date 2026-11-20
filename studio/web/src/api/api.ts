@@ -13,7 +13,9 @@ import type {
   Job,
   Jobs,
   Lab,
+  LabelReason,
   Libraries,
+  OwnerLabelView,
   NotesPreview,
   PackageListing,
   PostCopy,
@@ -100,7 +102,9 @@ export interface Api {
   postCopy(id: string): Promise<PostCopy>;
   createReviewLink(id: string, hours: number): Promise<ReviewLink>;
   revokeReviewLink(id: string, linkId: string): Promise<void>;
-  label(id: string, sendable: boolean, reason: string): Promise<void>;
+  /** §2a: Sendable/Hold with reasons; also copied (no media) to eval/labels/<id>.json. */
+  label(id: string, sendable: boolean, reasons: LabelReason[], note: string): Promise<void>;
+  ownerLabel(id: string): Promise<OwnerLabelView>;
   /** 3a.2: the client's style profile and approved reels. */
   clientStyle(client: string): Promise<ClientStyle>;
   /** 3a.1 story check-in (404 when the edit has none). */

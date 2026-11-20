@@ -113,7 +113,8 @@ type JobRef = { job: Job };   // what every POST that starts work returns; SSE `
 | GET | /api/projects/{id}/package | — | `{ files: PackageFile[], warnings: string[] }` (FR-9, below) |
 | GET | /api/projects/{id}/package.zip | `?token=` | a zip of `export/package/` |
 | POST | /api/projects/{id}/delivered | `{ delivered?: boolean }` (default `true`; `false` clears it) | 204; sets `delivered_at` (FR-9) |
-| POST | /api/projects/{id}/label | `{ sendable: boolean, reason: string }` | 204 (the owner's "Would you post this?", ADR-0033 §3); writes `qa/owner_label.json` like `reel label` |
+| GET | /api/projects/{id}/label | — | `{ label: {sendable, reasons, note} \| null, reasons: string[], reason_text }` (§2a): the stored label and the reasons to choose from |
+| POST | /api/projects/{id}/label | `{ sendable: boolean, reasons?: ("hook"\|"story"\|"pacing"\|"cuts_audio"\|"captions"\|"graphics"\|"look"\|"sound_music"\|"other")[], note?: string }` | 204 (the owner's "Would you post this?", ADR-0033 §3); writes `qa/owner_label.json` like `reel label --reasons`, and a copy without media to `<eval root>/labels/<id>.json` (`$REEL_EVAL_ROOT`, else the repo's `eval/`). 400 on an unknown reason. The older body `{ sendable, reason }` still works (`reason` = the note) |
 | GET | /api/libraries | — | `Libraries` (below, FR-10) |
 | GET | /api/libraries/{kind}/{id}/media | `?token=`; Range; `kind` = `sfx \| music \| broll` | the indexed file (play buttons). 404 when the id isn't indexed or its file isn't on this Mac |
 | POST | /api/libraries/index | `{ kind: "sfx" \| "music", folder, source, license, replace?: boolean }` | `JobRef` |
