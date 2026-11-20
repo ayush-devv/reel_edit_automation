@@ -19,3 +19,15 @@ def _private_config_dir(tmp_path_factory):
         os.environ.pop("REEL_CONFIG_DIR", None)
     else:
         os.environ["REEL_CONFIG_DIR"] = old
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _private_heavy_lock(tmp_path_factory):
+    """Test renders never queue behind (or block) a real Studio render on ~/.cache/reel/heavy.lock."""
+    old = os.environ.get("REEL_HEAVY_LOCK")
+    os.environ["REEL_HEAVY_LOCK"] = str(tmp_path_factory.mktemp("reel_slots") / "heavy.lock")
+    yield
+    if old is None:
+        os.environ.pop("REEL_HEAVY_LOCK", None)
+    else:
+        os.environ["REEL_HEAVY_LOCK"] = old
