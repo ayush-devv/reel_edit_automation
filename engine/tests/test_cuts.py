@@ -1,4 +1,4 @@
-"""Cut-point self-check: strips + click / flash frame / cut-inside-a-word / duration gates."""
+"""Cut-point self-check: strips + click / flash frame / cut on sound / duration gates."""
 
 import json
 
@@ -67,7 +67,7 @@ def _check(tmp_path, name, *, tl=None, words=None, **kw):
 def test_clean_render_passes_and_writes_strips(tmp_path):
     ws, g, rep = _check(tmp_path, "clean")
     assert all(x.ok for x in g.values()), {k: x.detail for k, x in g.items() if not x.ok}
-    assert set(g) == {"cut_pop", "cut_flash", "cut_in_word", "duration_match"}
+    assert set(g) == {"cut_pop", "cut_flash", "cut_clean", "duration_match"}
     (c,) = rep["cuts"]
     assert c["f"] == CUT_F and c["kinds"] == ["cut"] and c["pop"]["db"] < cuts.POP_DB and not c["flash"]["flash"]
     for rel in rep["review_strips"]:
@@ -82,7 +82,7 @@ def test_click_at_the_cut_is_caught(tmp_path):
     _ws, g, rep = _check(tmp_path, "click", click=True)
     assert not g["cut_pop"].ok and g["cut_pop"].at == ["0:02.00"] and "click/pop" in g["cut_pop"].detail
     assert all(config.QA_GATES[k] == "warn" for k in g)  # new gates never block until calibrated
-    assert g["cut_flash"].ok and g["cut_in_word"].ok
+    assert g["cut_flash"].ok and g["cut_clean"].ok
     assert rep["cuts"][0]["pop"]["db"] >= cuts.POP_DB
 
 
@@ -94,11 +94,66 @@ def test_flash_frame_at_the_cut_is_caught_unless_intended(tmp_path):
     assert g["cut_flash"].ok and rep["cuts"][0]["intended"] == ["flash"]
 
 
+def _perception_audio(ws, speech: dict[str, list[tuple[float, float]]], total_s=4.0):
+    """perception/audio/<clip>.wav (16 kHz mono): a −20 dB tone where `speech` says, a −60 dB room elsewhere."""
+    import wave
+
+    rate = 16_000
+    vad = {}
+    for clip, spans in speech.items():
+        t = np.arange(int(total_s * rate)) / rate
+        amp = np.full(len(t), np.sqrt(2) * 10 ** (-60 / 20))
+        for a, b in spans:
+            amp[int(a * rate):int(b * rate)] = np.sqrt(2) * 10 ** (-20 / 20)
+        f = ws.path("perception", "audio", f"{clip}.wav")
+        f.parent.mkdir(parents=True, exist_ok=True)
+        with wave.open(str(f), "wb") as w:
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(rate)
+            w.writeframes((amp * np.sin(2 * np.pi * 200 * t) * 32767).astype(np.int16).tobytes())
+        vad[clip] = {"speech": [[int(a * 1e6), int(b * 1e6)] for a, b in spans]}
+    ws.path("perception", "vad.json").write_text(json.dumps(vad))
+
+
+def _check_with_audio(tmp_path, name, speech, **kw):
+    ws = Workspace.create(tmp_path / name)
+    _final(ws.path("render", "final.mp4"))
+    _perception_audio(ws, speech)
+    gates, report = cuts.check(ws, _tl(), kw.get("words") or _words())
+    return ws, {g.gate: g for g in gates}, report
+
+
+def test_cut_on_sound_fails_cut_clean_with_the_levels_contract(tmp_path):
+    # v_k01 ends at c01 2.0 s in the middle of speech; v_k02 starts at c02 1.0 s, 200 ms before its speech
+    ws, g, rep = _check_with_audio(tmp_path, "loud", {"c01": [(1.5, 2.4)], "c02": [(1.2, 2.8)]})
+    w = g["cut_clean"]
+    assert not w.ok and w.at == ["0:02.00"] and w.fixable and config.QA_GATES["cut_clean"] == "warn"
+    assert "end of the outgoing shot (c01 2.000 s)" in w.detail and "no quiet point within 150 ms" in w.detail
+    (c,) = json.loads(ws.path("qa", "cuts.json").read_text())["cuts"]
+    keys = {"clip", "t_us", "level_db", "rel_db", "clean", "nearest_quiet_ms"}
+    assert set(c["levels"]) == {"out", "in"} and all(set(v) == keys for v in c["levels"].values())
+    out, inn = c["levels"]["out"], c["levels"]["in"]
+    assert out["clip"] == "c01" and out["t_us"] == 2_000_000 and not out["clean"] and out["nearest_quiet_ms"] is None
+    assert abs(out["rel_db"]) < 1.5 and isinstance(out["level_db"], float)
+    assert inn["clip"] == "c02" and inn["t_us"] == 1_000_000 and inn["clean"] and inn["nearest_quiet_ms"] == 0 and inn["rel_db"] < -35
+    assert c["cut_clean"] is False and not c["continuous"] and "SOUND AT END" in " ".join(cuts._summary(c))
+    assert rep["head"]["levels"]["clean"] and rep["tail"]["levels"]["clean"]
+
+
+def test_asr_mid_word_but_quiet_audio_is_information_only(tmp_path):
+    """The gold-reel false alarms: ASR stretches a word over the pause ("money" timed 1.8–2.4 s), the audio is quiet."""
+    _ws, g, rep = _check_with_audio(tmp_path, "asr", {"c01": [(1.0, 1.8)], "c02": [(1.2, 2.8)]}, words=_words(money_spans_cut=True))
+    assert g["cut_clean"].ok and "cut_in_word" not in g
+    assert rep["cuts"][0]["in_word"][0]["text"] == "money" and rep["cuts"][0]["cut_clean"] is True
+    assert g["cut_clean"].measured["asr_in_word"] == 1
+
+
 def test_cut_inside_a_word_and_duration_mismatch(tmp_path):
     _ws, g, rep = _check(tmp_path, "word", words=_words(money_spans_cut=True), tl=_tl(duration_f=N + 10))
-    w = g["cut_in_word"]
-    assert not w.ok and "“money”" in w.detail and "200 ms in, 400 ms left" in w.detail and w.fixable
-    assert rep["cuts"][0]["in_word"][0]["side"] == "out"
+    assert rep["cuts"][0]["in_word"][0]["side"] == "out"  # the ASR overlap is still recorded …
+    w = g["cut_clean"]  # … but without perception audio nothing is measured, and nothing is claimed
+    assert w.ok and "not measured" in w.detail and rep["cuts"][0]["levels"] == {"out": None, "in": None}
     assert not g["duration_match"].ok and "video" in g["duration_match"].detail
 
 

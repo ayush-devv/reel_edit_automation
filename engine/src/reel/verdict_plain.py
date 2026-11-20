@@ -1,6 +1,6 @@
 """One plain sentence per quality check for the Review screen (UI plan A1, roadmap G1.7).
 
-The engine's gate details (`cut_in_word: 4 cut(s) inside a word: 0:16.96 start of v_k06.3 …`) stay available as
+The engine's gate details (`cut_clean: 1 cut edge(s) on sound: 0:16.83 start of the incoming shot … at −16 dB …`) stay available as
 "details"; the owner first reads what is wrong, why it matters and what happens next, with the timecodes as links.
 """
 
@@ -23,7 +23,7 @@ PLAIN: dict[str, tuple[str, str]] = {
     "face_cut": ("Face cropped", "{n} shot(s) crop the speaker's face at the vertical frame's edge."),
     "cut_pop": ("Clicks at cuts", "{n} cut(s) have an audible click or pop."),
     "cut_flash": ("Flashes at cuts", "{n} cut(s) flash a frame of the wrong picture."),
-    "cut_in_word": ("Cuts inside words", "{n} cut(s) clip the start or end of a word."),
+    "cut_clean": ("Cuts on sound", "{n} cut(s) land while someone is still making a sound (a word, a breath) — it can be heard as a clipped word or a click."),
     "duration_match": ("Length vs the brief", "The reel's length is outside the target the brief asks for."),
     "pace": ("Pace", "The cut rhythm is off from the reference reel: {detail}."),
     "static_stretch": ("Long unchanged stretch", "One stretch goes too long with no cut, punch-in or cutaway: {detail}."),
