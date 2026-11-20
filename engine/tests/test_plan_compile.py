@@ -7,7 +7,7 @@ from reel import assets
 from reel.compile import ClipInfo, compile_timeline, dry_run
 from reel.schemas.perception import Word, WordTable
 from reel.schemas.plan import (
-    CaptionPlan, Ease, FinishPlan, GradePlan, HookOption, HookTitle, KeepItem, MusicPlan, PatchOpKind, PunchIn, SfxAnchor, SfxCue,
+    CaptionPlan, Ease, FinishPlan, GradePlan, Hold, HookOption, HookTitle, KeepItem, MusicPlan, PatchOpKind, PunchIn, SfxAnchor, SfxCue,
     Speed, StoryPatch, StoryPatchOp, StoryPlan, Token,
 )
 from reel.schemas.timeline import field_owners
@@ -236,6 +236,39 @@ def test_long_pause_inside_a_line_becomes_a_jump_cut():
     assert isinstance(proof_list(tl, story, words), list)
 
 
+def test_back_to_back_lines_share_one_cut_point():
+    """Gold reel DOAC i01→i02: two kept lines back to back in the source; their heard edges overlap, so each side's
+    edge used to miss the other (84 ms of continuous speech deleted → a click; elsewhere −100 ms played twice)."""
+    by = WORDS.by_index()
+    edges = {w.i: (w.start_us, w.end_us) for w in WORDS.words}
+    edges[4] = (by[4].start_us, by[5].start_us + 120_000)  # word 4's sound runs into word 5 …
+    edges[5] = (by[4].end_us - 20_000, by[5].end_us)  # … and word 5's starts inside word 4
+    items = [_item("k01", "c01", 0, 4, "hook"), _item("k02", "c01", 5, 9)]
+    tl = compile_timeline(_story(items), _finish(punch_ins=[], sfx=[]), WORDS, CLIPS, FPS, IDX, edges=edges)
+    a, b = [c for c in tl.video if c.id.startswith("v_")]
+    assert a.src_out_us == b.src_in_us  # one take: nothing deleted, nothing repeated
+    assert by[4].end_us - 34_000 <= a.src_out_us <= by[5].start_us + 34_000  # between the two words (± a frame)
+    from reel.render import continuous_joins
+
+    assert continuous_joins([a, b]) == {1}  # and render plays the voice through without a fade dip
+
+
+def test_back_to_back_lines_with_a_real_pause_still_cut():
+    words = _paused_words(after=4)  # a 1.2 s pause between word 4 and word 5, longer than the story's 400 ms limit
+    clips = {**CLIPS, "c01": ClipInfo("c01", "mezz/c01.mov", 12_000_000)}
+    items = [_item("k01", "c01", 0, 4, "hook"), _item("k02", "c01", 5, 9)]
+    tl = compile_timeline(_story(items), _finish(punch_ins=[], sfx=[]), words, clips, FPS, IDX)
+    a, b = [c for c in tl.video if c.id.startswith("v_")]
+    assert b.src_in_us - a.src_out_us > 800_000  # the pause is trimmed: a normal cut
+    from reel.render import continuous_joins
+
+    assert continuous_joins([a, b]) == set()
+    held = compile_timeline(_story([_item("k01", "c01", 0, 4, "hook"), _item("k02", "c01", 5, 9)]),
+                            _finish(punch_ins=[], sfx=[], holds=[Hold(id="h1", item="k01", frames=12, reason="r")]), WORDS, CLIPS, FPS, IDX)
+    a, b = [c for c in held.video if c.id.startswith("v_")]
+    assert continuous_joins([a, b]) == set()  # a freeze frame between them: the sound stops, so fades stay
+
+
 def test_max_pause_range_is_validated():
     bad = _story().model_copy(update={"max_pause_ms": 100})
     assert any(i.code == "out_of_range" for i in validate_story(bad, WORDS, set(CLIPS)))
@@ -292,6 +325,25 @@ def test_shot_edges_snap_off_nearby_camera_cuts():
     # cut inside the word near the start: keep ≥ 0.25 s of the old angle instead, never past the previous word
     start, _ = snap_off_camera_cuts(1_000_000, 1_500_000, ws, [1_100_000], lo_us=950_000)
     assert start == 950_000
+
+
+def test_a_hyphenated_term_split_by_the_asr_is_one_caption_word():
+    """Gold reel Huberman GLP: the ASR wrote "GLP" + "-1s," and the caption read "the GLP -1s" (looks like a typo)."""
+    from reel.compile import _fixed, clean_caption_words
+
+    w = [Word(i=0, clip="c01", text="the", start_us=0, end_us=200_000),
+         Word(i=1, clip="c01", text="GLP", start_us=200_000, end_us=600_000),
+         Word(i=2, clip="c01", text="-1s,", start_us=600_000, end_us=900_000),
+         Word(i=3, clip="c01", text="COVID-", start_us=1_000_000, end_us=1_300_000),
+         Word(i=4, clip="c01", text="19", start_us=1_300_000, end_us=1_500_000),
+         Word(i=5, clip="c01", text="-", start_us=1_600_000, end_us=1_700_000),  # a lone dash is not a join
+         Word(i=6, clip="c01", text="-well", start_us=3_000_000, end_us=3_200_000)]  # too far apart: not a join
+    out = clean_caption_words(w, prev_text="So")
+    assert [x.text for x in out] == ["the", "GLP-1s,", "COVID-19", "-", "-well"]
+    assert [x.text for x in clean_caption_words([Word(i=9, clip="c01", text="ORANGE.", start_us=0, end_us=1)])] == ["Orange."]  # shouting still tidied
+    assert out[1].i == 1 and out[1].start_us == 200_000 and out[1].end_us == 900_000
+    assert _fixed(out[1], w[1], {1: "GLP"}) == "GLP-1s,"  # a proof fix on "GLP" keeps the joined "-1s,"
+    assert _fixed(out[0], w[0], {0: "The"}) == "The"
 
 
 def test_captions_do_not_capitalise_a_line_that_continues_a_sentence():

@@ -4,7 +4,9 @@ export type CaptionWord = { i: number; text: string; start_f: number; end_f: num
 export type CaptionPage = { start_f: number; end_f: number; words: CaptionWord[] };
 // timing "phrase": word times are unreliable (e.g. smeared Hinglish ASR) — show pages without per-word highlight
 export type CaptionTrack = { family: string; tokens: Record<string, string>; script: string; timing?: string; pages: CaptionPage[] };
-export type Title = { id: string; text: string; start_f: number; end_f: number; role: string; layer?: string };
+export type Title = { id: string; text: string; start_f: number; end_f: number; role: string; layer?: string;
+  /** front card placement from the engine (overlay.title_layout): px from the top and font size, clear of faces' eyes. */
+  top?: number; size?: number; face_overlap?: boolean };
 export type Flash = { id: string; at_f: number; frames: number };
 // picture-in-picture b-roll card; uri is relative to the workspace, which is the render's public dir
 export type Pip = { id: string; uri: string; start_f: number; end_f: number; src_in_us: number; corner: string };
