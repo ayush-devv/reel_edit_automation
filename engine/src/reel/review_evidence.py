@@ -69,6 +69,14 @@ def _flagged(c: dict) -> bool:
                 or any(isinstance(v, dict) and v.get("clean") is False for v in lv.values()))
 
 
+def levels_calibrated() -> bool:
+    """True once the owner's cut check has been summarised (eval/cutcheck/summary.json): until then the level threshold
+    (boundaries.QUIET_DB) is a starting guess and its calls are hints, not evidence."""
+    from reel import labels
+
+    return (labels.eval_root() / "cutcheck" / "summary.json").exists()
+
+
 def cut_lines(ws, words: dict) -> list[str]:
     rep = _read(ws.path("qa", "cuts.json"))
     if not isinstance(rep, dict):
@@ -79,6 +87,10 @@ def cut_lines(ws, words: dict) -> list[str]:
         "Sound level is measured either side of every cut: a cut in a quiet stretch is clean even when word timings say mid-word."
         if has_levels else "Sound level at the cuts was not measured on this render; the in-word check uses speech-recognition word "
                            "timings only, which can be stretched over pauses (check the waveform in the strip).")]
+    if has_levels and not levels_calibrated():
+        out.append("  - The clean / not-clean call uses a starting threshold the owner has not yet checked by ear (reel cutcheck): "
+                   "many natural joins between run-together words read as not clean. Never report a cut from its level alone — "
+                   "only when the strip's waveform shows a word chopped, or a click or flash is measured.")
     flagged = [c for c in cuts if _flagged(c)][:MAX_CUTS]
     for c in flagged:
         bits = []

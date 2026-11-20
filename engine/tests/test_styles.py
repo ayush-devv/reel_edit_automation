@@ -202,6 +202,22 @@ def test_finish_pass_resumes_until_the_locked_style_is_followed(tmp_path):
     assert any(w.startswith("captions.tokens.font:") for w in soft) and any(w.startswith("music.track:") for w in soft)
 
 
+def test_editing_a_house_style_reruns_finish_and_rechecks_cached_plans(tmp_path):
+    from reel.runner import StageContext
+    from reel.stages import edit
+
+    ws, bp = _ws_with_style(tmp_path, _style(caption_family="bold_pop", look="clean", locked=[]))
+    ctx = StageContext(ws, {"brief": bp})
+    before = edit._finish_hash(ctx)
+    assert edit._finish_valid(ctx)  # the cached plan (bold_pop + clean) meets the style
+    styles.save(_style(caption_family="minimal_calm", look="film", locked=["caption_family", "look"]), overwrite=True)
+    assert edit._finish_hash(ctx) != before  # the style file's content is part of the finish hash
+    assert not edit._finish_valid(ctx)  # … and a cached plan must meet locks added since it was made
+    plain = tmp_path / "plain_brief.json"
+    plain.write_text(json.dumps({"project": "p1"}))
+    assert edit._house_style_fp(StageContext(ws, {"brief": str(plain)})) is None  # no style: hashes as before
+
+
 def test_unknown_style_in_the_brief_fails_loudly(tmp_path):
     ws = _project(tmp_path)
     bp = tmp_path / "brief.json"

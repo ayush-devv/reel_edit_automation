@@ -60,6 +60,18 @@ def test_review_input_carries_levels_and_word_timing(tmp_path):
     assert "ends inside “here”" in md and "reliable (0.30 s)" in md
 
 
+def test_uncalibrated_cut_levels_are_hints_until_the_owner_checks_cuts(tmp_path, monkeypatch):
+    """At the starting QUIET_DB the level rule calls 29–48 of 69 gold-reel cuts not clean (run-together words): until the
+    owner's cut check is summarised, the Reviewer must not report a cut from its level alone."""
+    monkeypatch.setenv("REEL_EVAL_ROOT", str(tmp_path / "eval"))
+    ws = _ws(tmp_path)
+    _cuts(ws, levels=True)
+    assert "not yet checked by ear" in _input(ws, [])
+    (tmp_path / "eval" / "cutcheck").mkdir(parents=True)
+    (tmp_path / "eval" / "cutcheck" / "summary.json").write_text("{}")
+    assert "not yet checked by ear" not in _input(ws, [])
+
+
 def test_review_input_falls_back_without_levels(tmp_path):
     ws = _ws(tmp_path)
     _cuts(ws, levels=False)

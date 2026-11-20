@@ -228,17 +228,36 @@ def _finish_hash(ctx: StageContext) -> str:
     # a reel that finished first must not re-run because a later sibling picked clips.
     style = batch_style(ctx.ws)
     batch = {"batch_style": style} if style else {}
-    return hash_inputs({**batch, **_client_key(ctx), "story": _fp(ctx, "plan/story.json"), "brand": _opt_file(ctx.options.get("brand")), "broll": _fp(ctx, "broll/index.json"),
+    house = _house_style_fp(ctx)
+    return hash_inputs({**batch, **({"house_style": house} if house else {}), **_client_key(ctx), "story": _fp(ctx, "plan/story.json"), "brand": _opt_file(ctx.options.get("brand")), "broll": _fp(ctx, "broll/index.json"),
                         "reference": _fp(ctx, "context/reference_style.md"), "persona": file_fingerprint(decide.FINISH_PERSONA), "knowledge": _knowledge_fp(), "assets": _assets_fp(),
                         "schema": decide.schema(FinishPlan), "effort": decide.FINISH_EFFORT, "prompt": decide.FINISH_PROMPT,
                         **_model_key(ctx)})
 
 
+def _house_style_fp(ctx: StageContext) -> str | None:
+    """The content of the house style the brief names (reel.styles), so editing the style re-runs the finish pass.
+    None when the brief names no style (old hashes unchanged)."""
+    from reel import styles
+
+    brief = brief_mod.load_brief(ctx.options.get("brief")) or brief_mod.load_brief(project.brief_path(ctx.ws))
+    name = getattr(brief, "style", None) if brief else None
+    if not name:
+        return None
+    path = styles.find(name)
+    return file_fingerprint(path) if path else f"missing:{name}"
+
+
 def _finish_valid(ctx: StageContext) -> bool:
+    from reel.validate import story_seconds, validate_style
+
     inp = _inputs(ctx)
     story = project.load_json_model(StoryPlan, ctx.ws.path("plan", "story.json"))
     fin = project.load_json_model(FinishPlan, ctx.ws.path("plan", "finish.json"))
-    return not errors(validate_finish(fin, story, inp.words, inp.idx, inp.kids))
+    issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
+    if inp.style is not None:  # a cached plan must also meet locks added to the house style since it was made
+        issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
+    return not errors(issues)
 
 
 def _finish(ctx: StageContext) -> dict:
