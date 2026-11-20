@@ -39,7 +39,9 @@ SFX_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
 SFX_MAX_S = 6.0
 # typical length per category in short-form edits (craft playbook: whoosh ≈ transition, riser into a reveal)
 TYPICAL_MS = {"riser": 2500, "whoosh": 700, "swipe": 400, "boom": 1500, "hit": 700, "glitch": 500, "pop": 200,
-              "click": 120, "ding": 800, "cash": 900, "camera": 400, "typing": 1500}  # longer files are ambiences/music beds, not edit SFX
+              "click": 120, "ding": 800, "cash": 900, "camera": 400, "typing": 1500,  # longer files are ambiences/music beds, not edit SFX
+              # Indian cues (generated, filed by explicit category — never by file-name keywords, so a re-index can't move pack files)
+              "whistle": 2000, "horn": 900, "crowd": 2000, "drum": 600}
 
 
 def _id(prefix: str, path: Path | str) -> str:
@@ -156,10 +158,11 @@ def index_music(folder: Path, *, source: str, license_: str, rel_to: Path | None
 
 
 def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url: str = "", attribution: str = "", credit: str = "",
-             category: str | None = None, mood: str | None = None, root: Path = assets_mod.ASSETS_DIR) -> dict:
+             category: str | None = None, mood: str | None = None, root: Path = assets_mod.ASSETS_DIR, extra: dict | None = None) -> dict:
     """Add ONE hand-picked file to a library with its provenance (asset-library phase C). The licence must be a row in
     assets/licenses/registry.yaml and not blocked; a licence that needs attribution needs the attribution text. The file
-    is copied under assets/<kind>/added/<source>/ and measured like an indexed one. Never a bulk download."""
+    is copied under assets/<kind>/added/<source>/ and measured like an indexed one. Never a bulk download.
+    `extra`: more provenance (a generated file's prompt, seed, model commit…); it can't override the licence fields."""
     import datetime as dt
     import shutil
 
@@ -180,7 +183,7 @@ def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url:
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, dest)
     stored = _stored_path(dest, root)
-    prov = {"source": source, "license": lic.title, "licence_id": lic.id, "source_url": source_url, "attribution": attribution,
+    prov = {**(extra or {}), "source": source, "license": lic.title, "licence_id": lic.id, "source_url": source_url, "attribution": attribution,
             **({"credit": credit} if credit else {}), "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
             "downloaded_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     if kind == "sfx":
@@ -215,6 +218,147 @@ def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url:
         raise ValueError("kind must be sfx, music or lottie")
     write_index(kind, [entry], root=root)
     return entry
+
+
+# ------------------------------------------------------------------ sound packs (zip archives made for bulk download)
+
+PACK_SKIP = ("loop", "atmos", "ambient", "music", "drone", "texture", "kontakt", "tension", "alarm", "chord", "noise", "__macosx")
+PACK_FOLDERS = {"hits": "hit", "impacts": "hit", "punches": "hit", "metal hits": "hit", "brams": "boom", "braams": "boom",
+                "booms": "boom", "subs": "boom", "downers": "boom", "risers": "riser", "whooshes": "whoosh", "swishes": "whoosh",
+                "transitions": "whoosh", "flybys": "whoosh"}
+PACK_WORDS = (("braam", "boom"), ("accent", "hit"), ("transition", "whoosh"), ("transit", "whoosh"))  # after sfx_category
+RISER_KEEP_S = 5.0
+
+
+def pack_category(rel: Path) -> tuple[str | None, str]:
+    """(category, why) for one file inside a pack: skipped beds first, then the file name, then the pack's own folder."""
+    low = rel.as_posix().lower()
+    skip = next((w for w in PACK_SKIP if w in low), None)
+    if skip:
+        return None, f"a {skip} bed, not a cut effect"
+    stem = rel.stem.lower()
+    cat = "boom" if "braam" in stem else sfx_category(Path(rel.name))  # a braam is a boom even when its name says "impact"
+    if cat is None:
+        cat = next((c for w, c in PACK_WORDS if w in stem), None)
+    if cat is None:
+        cat = next((PACK_FOLDERS[p.lower()] for p in reversed(rel.parts[:-1]) if p.lower() in PACK_FOLDERS), None)
+    return cat, "" if cat else "no category from its name or folder"
+
+
+def fit_sfx(src: Path, dst: Path, category: str | None = None, *, floor_db: float = -50.0, tail_ms: int = 60, fade_ms: int = 15,
+            max_s: float = SFX_MAX_S) -> float:
+    """Make a file a cut effect: cut near-silence at both ends; a long riser keeps the RISER_KEEP_S seconds that lead into its
+    peak (it builds to the end), anything else longer than max_s keeps its start and fades out. Returns the length in s."""
+    import soundfile as sf
+
+    data, rate = sf.read(str(src), dtype="float32", always_2d=True)
+    loud = np.flatnonzero(np.abs(data).max(axis=1) > 10 ** (floor_db / 20))
+    if loud.size == 0:
+        raise ValueError(f"{src.name} is silent")
+    data = data[max(0, int(loud[0]) - int(rate * 0.005)): int(loud[-1]) + int(rate * tail_ms / 1000)]
+    fade_in = 0
+    if len(data) > rate * max_s:
+        if category == "riser":
+            peak = int(peak_ms(data.mean(axis=1), rate) * rate / 1000)
+            end = min(len(data), peak + int(rate * 0.3))
+            data, fade_in = data[max(0, end - int(rate * RISER_KEEP_S)): end], int(rate * 0.4)
+        else:
+            data, fade_ms = data[: int(rate * max_s)], 400
+    data = data.copy()
+    if fade_in:
+        data[:fade_in] *= np.linspace(0.0, 1.0, fade_in, dtype=np.float32)[:, None]
+    n = min(len(data), int(rate * fade_ms / 1000))
+    if n:
+        data[-n:] *= np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None]
+    sf.write(str(dst), data, rate, subtype="PCM_24")
+    return len(data) / rate
+
+
+def add_pack(archive: Path, *, source: str, licence_id: str, pack: str, root: Path | None = None, dry_run: bool = False) -> dict:
+    """Add the cut effects from a sound pack's zip (e.g. 99Sounds): extracted to a temporary folder (never run, only read as
+    audio), each file sorted by `pack_category`, fitted by `fit_sfx` and added through `add_file` with the pack name, its path
+    inside the zip and its sha256. Duplicates (same audio bytes) are added once. `dry_run` only reports the sorting."""
+    import shutil
+    import tempfile
+    import zipfile
+
+    root = root or assets_mod.ASSETS_DIR
+    added, skipped, plan = [], [], []
+    seen: set[str] = set()
+    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory() as tmp:
+        for info in z.infolist():
+            rel = Path(info.filename)
+            if info.is_dir() or rel.suffix.lower() not in AUDIO_EXT or rel.name.startswith("._") or ".." in rel.parts or rel.is_absolute():
+                continue
+            cat, why = pack_category(rel)
+            if cat is None:
+                skipped.append((info.filename, why))
+                continue
+            plan.append((info.filename, cat))
+            if dry_run:
+                continue
+            raw = Path(tmp) / f"in{rel.suffix.lower()}"
+            with z.open(info) as fsrc, raw.open("wb") as fdst:
+                shutil.copyfileobj(fsrc, fdst)
+            sha = hashlib.sha256(raw.read_bytes()).hexdigest()
+            if sha in seen:
+                skipped.append((info.filename, "duplicate of another file in the pack"))
+                continue
+            seen.add(sha)
+            slug = re.sub(r"[^a-z0-9]+", "-", f"{pack} {rel.stem}".lower()).strip("-")[:80]
+            fitted = Path(tmp) / f"{slug}.wav"
+            try:
+                fit_sfx(raw, fitted, cat)
+            except Exception as exc:  # noqa: BLE001 — unreadable or silent: reported, never fatal
+                skipped.append((info.filename, f"{type(exc).__name__}: {str(exc)[:100]}"))
+                continue
+            added.append(add_file(fitted, kind="sfx", licence_id=licence_id, source=source, category=cat, root=root,
+                                  extra={"name": rel.stem.replace("_", " "), "pack": pack, "pack_file": info.filename, "original_sha256": sha}))
+    return {"added": added, "skipped": skipped, "plan": plan}
+
+
+PICKED_SOURCES = {"pixabay": ("Pixabay", "pixabay-content"), "mixkit": ("Mixkit", "mixkit-sfx-free")}
+PICKED_EXT = AUDIO_EXT | {".mp3", ".m4a", ".ogg"}
+
+
+def add_picked(folder: Path, *, root: Path | None = None) -> dict:
+    """Add the SFX the owner downloaded BY HAND, sorted as <folder>/<pixabay|mixkit>/<category>/<file> (docs/product/
+    sfx-grab-list.md). Each file is converted to 48 kHz WAV (one format in the library) and added through `add_file` with
+    the site's licence and its original file name (which carries the site's item id). Re-running is harmless: the same
+    file gets the same id. Never downloads anything."""
+    import subprocess
+    import tempfile
+
+    from reel import config
+
+    root = root or assets_mod.ASSETS_DIR
+    added, skipped = [], []
+    for site_dir in sorted(p for p in folder.iterdir() if p.is_dir()):
+        site = PICKED_SOURCES.get(site_dir.name.lower())
+        if site is None:
+            skipped.append((str(site_dir), f"unknown site folder: use one of {', '.join(PICKED_SOURCES)}"))
+            continue
+        for cat_dir in sorted(p for p in site_dir.iterdir() if p.is_dir()):
+            cat = cat_dir.name.lower()
+            if cat not in TYPICAL_MS:
+                skipped.append((str(cat_dir), f"unknown category: use one of {', '.join(sorted(TYPICAL_MS))}"))
+                continue
+            for f in sorted(p for p in cat_dir.iterdir() if p.suffix.lower() in PICKED_EXT and not p.name.startswith(".")):
+                with tempfile.TemporaryDirectory() as tmp:
+                    wav = Path(tmp) / f"{f.stem}.wav"
+                    r = subprocess.run([str(config.ffmpeg_path()), "-v", "error", "-y", "-i", str(f), "-ar", "48000", "-c:a", "pcm_s24le", str(wav)],
+                                       capture_output=True, text=True, timeout=120)
+                    if r.returncode != 0:
+                        skipped.append((str(f), f"ffmpeg could not read it: {r.stderr.strip()[:120]}"))
+                        continue
+                    y, rate = _mono(wav)
+                    if y.size / rate > SFX_MAX_S:
+                        skipped.append((str(f), f"longer than {SFX_MAX_S:g} s: trim it to the sound you want first"))
+                        continue
+                    e = add_file(wav, kind="sfx", licence_id=site[1], source=site[0], category=cat, root=root,
+                                 extra={"original_file": f.name, "original_sha256": hashlib.sha256(f.read_bytes()).hexdigest()})
+                added.append(e)
+    return {"added": added, "skipped": skipped}
 
 
 def remeasure_music(root: Path = assets_mod.ASSETS_DIR) -> dict:

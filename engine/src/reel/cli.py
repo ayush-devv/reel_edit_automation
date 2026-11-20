@@ -129,6 +129,14 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                 print(f"{gid:32} {g['status']}" + (f": {g['why']}" if g.get("why") else "") + (f" ({len(g['failures'])} failed)" if g.get("failures") else ""))
             print(f"{len(m['outputs'])} file(s); listen in Reel Studio → Quality lab → Listening test")
             return 0
+        if args.listen_cmd == "adopt":
+            res = listen.adopt(args.set, folder=Path(args.folder).expanduser().resolve() if args.folder else None)
+            for e in res["added"]:
+                print(f"added   {e['id']:18} {e['category']:8} {e['duration_ms']:5} ms  {e['name']}")
+            for s in res["skipped"]:
+                print(f"skipped {s['file']}: {s['why']}")
+            print(f"{len(res['added'])} in the library, {len(res['skipped'])} skipped")
+            return 0
         print(json.dumps(listen.summary(args.set), indent=2, ensure_ascii=False))
         return 0
     except (listen.ListenError, FileNotFoundError) as exc:
@@ -371,6 +379,45 @@ def _cmd_add_asset(args: argparse.Namespace) -> int:
         return 1
     print(f"added {e['id']} ({args.kind}, {e.get('licence_id')}) → {e['file']}")
     return 0
+
+
+def _cmd_add_pack(args: argparse.Namespace) -> int:
+    from collections import Counter
+
+    from reel import library
+
+    archive = Path(args.zip).expanduser()
+    if not archive.is_file():
+        print(f"no file {archive}")
+        return 1
+    try:
+        res = library.add_pack(archive, source=args.source, licence_id=args.licence, pack=args.pack, dry_run=args.dry_run)
+    except ValueError as exc:
+        print(f"not added: {exc}")
+        return 1
+    for f, cat in res["plan"] if args.dry_run else ():
+        print(f"{cat:7} {f}")
+    for e in res["added"]:
+        print(f"added   {e['id']:18} {e['category']:7} {e['duration_ms']:5} ms  {e['name']}")
+    print("by category:", dict(Counter(c for _, c in res["plan"])), "| skipped:", dict(Counter(w for _, w in res["skipped"])))
+    print(f"{'would add' if args.dry_run else 'added'} {len(res['plan']) if args.dry_run else len(res['added'])}, skipped {len(res['skipped'])}")
+    return 0
+
+
+def _cmd_add_picked(args: argparse.Namespace) -> int:
+    from reel import library
+
+    folder = Path(args.folder).expanduser()
+    if not folder.is_dir():
+        print(f"no folder {folder}: see docs/product/sfx-grab-list.md")
+        return 1
+    res = library.add_picked(folder)
+    for e in res["added"]:
+        print(f"added   {e['id']:18} {e['category']:8} {e['duration_ms']:5} ms  {e['source']:8} {e['original_file']}")
+    for f, why in res["skipped"]:
+        print(f"skipped {f}: {why}")
+    print(f"{len(res['added'])} added, {len(res['skipped'])} skipped")
+    return 0 if res["added"] or not res["skipped"] else 1
 
 
 def _cmd_remeasure_music(args: argparse.Namespace) -> int:
@@ -823,9 +870,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("listen", help="free-model listening test (G2.5): blind A/B of generated SFX, music, voice")
     lsub = p.add_subparsers(dest="listen_cmd", required=True)
     for name, help_text in (("prepare", "render every prompt with the declared generators (~/.config/reel/generators.json) + the fallback"),
-                            ("summary", "win rate, usable rate and the adopt decision per model")):
+                            ("summary", "win rate, usable rate and the adopt decision per model"),
+                            ("adopt", "add the generated files you ticked usable (from an adopted model) to the library")):
         q = lsub.add_parser(name, help=help_text)
         q.add_argument("--set", required=True, choices=["sfx", "music", "voice"])
+        if name == "adopt":
+            q.add_argument("--folder", help="an archived round instead of the current one, e.g. eval/listening/sfx-round1")
     p.set_defaults(func=_cmd_listen)
 
     p = sub.add_parser("share-server", help="4.3: serve only the client review pages on 127.0.0.1 (for your own tunnel); off unless you run this")
@@ -920,6 +970,18 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--category", help="SFX category when the file name doesn't say it")
     p.add_argument("--mood", help="music mood")
     p.set_defaults(func=_cmd_add_asset)
+
+    p = sub.add_parser("add-pack", help="add the cut effects from a sound pack zip made for bulk download (e.g. 99Sounds); loops and beds are skipped")
+    p.add_argument("zip")
+    p.add_argument("--pack", required=True, help='the pack name, e.g. "Cinematic Sounds"')
+    p.add_argument("--source", default="99Sounds", help="a source in assets/licenses/registry.yaml `sources:`")
+    p.add_argument("--licence", default="99sounds-free")
+    p.add_argument("--dry-run", action="store_true", help="only show how the files would be sorted")
+    p.set_defaults(func=_cmd_add_pack)
+
+    p = sub.add_parser("add-picked", help="add the SFX you downloaded by hand, sorted as FOLDER/<pixabay|mixkit>/<category>/<file> (docs/product/sfx-grab-list.md)")
+    p.add_argument("folder", nargs="?", default="~/Downloads/reel-sfx")
+    p.set_defaults(func=_cmd_add_picked)
 
     p = sub.add_parser("licences", help="licence of every library asset (assets/licenses/registry.yaml); exit 1 if any has none")
     p.add_argument("--backfill", action="store_true", help="write licence ids (and missing sha256) into the committed indexes")

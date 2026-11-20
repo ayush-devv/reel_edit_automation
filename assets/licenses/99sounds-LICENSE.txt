@@ -1,0 +1,36 @@
+99Sounds: licence texts (retrieved 2026-11-21)
+
+1. Site licence, https://99sounds.org/license/ (quoted):
+   "You may use the audio files and plugins downloaded from 99Sounds in any number of personal and commercial projects
+   for yourself or a client." "You may modify audio files according to your requirements." "Giving credit to 99Sounds or
+   the individual sound library creator is not obligatory." "You do not have the right to sell or redistribute (even for
+   free) the audio files downloaded from 99Sounds" … "on their own or as a separate attachment from any of your work."
+   "the sounds available on 99Sounds may not be used to create "noise apps," "white noise apps," "sleep sound apps," and
+   similar software." No clause on AI or machine learning.
+
+2. Pack "Cinematic Sound Effects" (#99S006, Generdyn), README.pdf in the zip, verbatim:
+   "All the sounds included in Cinematic Sound Effects have been crafted by Joshua Crispin aka Generdyn. These samples are
+   the property of Joshua Crispin aka Generdyn and they are hosted on 99Sounds with his permission.
+   You are hereby granted a licence to use these samples for both non-commercial and commercial purposes, provided that
+   the samples are not used as part of another sample library or a virtual instrument."
+
+3. Pack "Cinematic Sounds" (99SxFS), LICENSE.pdf in the zip, verbatim:
+   "License
+   All sounds in this library are free to use and royalty-free for both personal and commercial projects.
+   You can use these samples in your own music, film, game, or any other creative work without needing to credit 99Sounds
+   (although credit is always appreciated).
+   Usage Terms
+   You may:
+   ● Use, edit, and process the sounds in your own original productions.
+   ● Use them in both free and commercial projects.
+   ● Share music or other media created with these sounds.
+   You may not:
+   ● Resell, repackage, or redistribute the sounds as is.
+   ● Include the samples in another sample library, sound pack, virtual instrument, app, or any similar product—whether
+   free or paid—without prior permission from 99Sounds.
+   © 99Sounds – Free Sound Libraries for Musicians and Sound Designers"
+
+How the engine complies: the sounds stay on the owner's Mac (audio is never committed or published), they reach clients
+only inside finished reels, the raw files are never delivered (deliver_source_files: false), and the engine is the owner's
+private tool. If the engine is ever offered to other people as an app or service, ask 99Sounds for permission first.
+Other packs: save the pack's own README/LICENSE text here before importing it.
