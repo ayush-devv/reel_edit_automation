@@ -1062,6 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--finish", help="finish plan JSON (default: <project>/plan/finish.json if present)")
         p.set_defaults(func=func)
 
+    __import__("reel.cutcheck", fromlist=["add_cli"]).add_cli(sub)  # `reel cutcheck prepare | summary` (clean-cut calibration)
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     return args.func(args)
