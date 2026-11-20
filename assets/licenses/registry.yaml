@@ -153,3 +153,6 @@ sources:
   # Generated voice (listening test only so far). Weights openbmb/VoxCPM2 @ 7936080b41163874f38610f46f438e2c0757f9fd
   # (Apache-2.0 on the model card); code voxcpm 2.0.3 (Apache-2.0). No watermark. Built-in voice only: no cloning.
   "VoxCPM2 (OpenBMB)": {licence: apache-2.0, notice: voxcpm-LICENSE.txt}
+  # Generated SFX (`reel listen adopt`): only files the owner ticked usable in a listening round. Each index entry records
+  # prompt, seed, model commit and weights sha256. Weights stabilityai/stable-audio-3-optimized @ 30cb2644.
+  "Stable Audio 3 Small-SFX (Stability AI)": {licence: stability-community, notice: stability-community-LICENSE.md}

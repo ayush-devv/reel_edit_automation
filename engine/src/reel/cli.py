@@ -129,6 +129,14 @@ def _cmd_listen(args: argparse.Namespace) -> int:
                 print(f"{gid:32} {g['status']}" + (f": {g['why']}" if g.get("why") else "") + (f" ({len(g['failures'])} failed)" if g.get("failures") else ""))
             print(f"{len(m['outputs'])} file(s); listen in Reel Studio → Quality lab → Listening test")
             return 0
+        if args.listen_cmd == "adopt":
+            res = listen.adopt(args.set, folder=Path(args.folder).expanduser().resolve() if args.folder else None)
+            for e in res["added"]:
+                print(f"added   {e['id']:18} {e['category']:8} {e['duration_ms']:5} ms  {e['name']}")
+            for s in res["skipped"]:
+                print(f"skipped {s['file']}: {s['why']}")
+            print(f"{len(res['added'])} in the library, {len(res['skipped'])} skipped")
+            return 0
         print(json.dumps(listen.summary(args.set), indent=2, ensure_ascii=False))
         return 0
     except (listen.ListenError, FileNotFoundError) as exc:
@@ -823,9 +831,12 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("listen", help="free-model listening test (G2.5): blind A/B of generated SFX, music, voice")
     lsub = p.add_subparsers(dest="listen_cmd", required=True)
     for name, help_text in (("prepare", "render every prompt with the declared generators (~/.config/reel/generators.json) + the fallback"),
-                            ("summary", "win rate, usable rate and the adopt decision per model")):
+                            ("summary", "win rate, usable rate and the adopt decision per model"),
+                            ("adopt", "add the generated files you ticked usable (from an adopted model) to the library")):
         q = lsub.add_parser(name, help=help_text)
         q.add_argument("--set", required=True, choices=["sfx", "music", "voice"])
+        if name == "adopt":
+            q.add_argument("--folder", help="an archived round instead of the current one, e.g. eval/listening/sfx-round1")
     p.set_defaults(func=_cmd_listen)
 
     p = sub.add_parser("share-server", help="4.3: serve only the client review pages on 127.0.0.1 (for your own tunnel); off unless you run this")

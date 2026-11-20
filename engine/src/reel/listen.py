@@ -34,15 +34,37 @@ ADOPT_USABLE = 0.70  # share of a model's outputs the owner would put in a clien
 ADOPT_WIN = 0.50  # and it must beat the fallback in more than half of its comparisons
 GENERATE_TIMEOUT_S = 900
 
+# Round 1 (2026-11-21): the owner judged these; Stable Audio 3 Small-SFX won 7/7, all usable → adopted. Kept on record:
+# `adopt` files each one under its `category` (the files live in eval/listening/sfx-round1).
+SFX_ROUND1: list[dict] = [
+    {"id": "cooker", "text": "pressure cooker whistle in an Indian kitchen", "seconds": 4, "match": "whistle steam kitchen", "category": "whistle"},
+    {"id": "rickshaw", "text": "auto-rickshaw horn on a busy street", "seconds": 3, "match": "horn street traffic", "category": "horn"},
+    {"id": "wah", "text": "small crowd cheering 'wah!' indoors", "seconds": 3, "match": "crowd cheer applause", "category": "crowd"},
+    {"id": "ding", "text": "cash register ding, clean and short", "seconds": 2, "match": "cash register ding coin", "category": "cash"},
+    {"id": "dhol", "text": "single dhol drum hit, punchy", "seconds": 2, "match": "drum hit impact", "category": "drum"},
+    {"id": "notify", "text": "phone notification chime", "seconds": 2, "match": "notification chime ping", "category": "ding"},
+    {"id": "whoosh", "text": "fast whoosh transition", "seconds": 1, "match": "whoosh swish transition", "category": "whoosh"},
+]
+
 PROMPTS: dict[str, list[dict]] = {
+    # Round 2: the edit-SFX categories round 1 didn't cover. Every prompt names its library category; a generated
+    # file joins the library only if the owner ticked it usable (`adopt`).
     "sfx": [
-        {"id": "cooker", "text": "pressure cooker whistle in an Indian kitchen", "seconds": 4, "match": "whistle steam kitchen"},
-        {"id": "rickshaw", "text": "auto-rickshaw horn on a busy street", "seconds": 3, "match": "horn street traffic"},
-        {"id": "wah", "text": "small crowd cheering 'wah!' indoors", "seconds": 3, "match": "crowd cheer applause"},
-        {"id": "ding", "text": "cash register ding, clean and short", "seconds": 2, "match": "cash register ding coin"},
-        {"id": "dhol", "text": "single dhol drum hit, punchy", "seconds": 2, "match": "drum hit impact"},
-        {"id": "notify", "text": "phone notification chime", "seconds": 2, "match": "notification chime ping"},
-        {"id": "whoosh", "text": "fast whoosh transition", "seconds": 1, "match": "whoosh swish transition"},
+        {"id": "riser", "text": "cinematic riser building tension into a reveal", "seconds": 3, "match": "riser rise build", "category": "riser"},
+        {"id": "whoosh_soft", "text": "soft airy whoosh for a slide transition", "seconds": 1, "match": "whoosh swish soft", "category": "whoosh"},
+        {"id": "whoosh_deep", "text": "deep heavy whoosh passing by", "seconds": 1.5, "match": "whoosh deep pass", "category": "whoosh"},
+        {"id": "swipe", "text": "quick clean swipe slide sound for a phone screen", "seconds": 0.6, "match": "swipe slide", "category": "swipe"},
+        {"id": "boom", "text": "deep cinematic boom with sub bass", "seconds": 2, "match": "boom sub drop", "category": "boom"},
+        {"id": "hit", "text": "punchy cinematic impact hit", "seconds": 1, "match": "hit impact punch", "category": "hit"},
+        {"id": "glitch", "text": "short digital glitch stutter", "seconds": 0.8, "match": "glitch digital", "category": "glitch"},
+        {"id": "pop", "text": "soft bubble pop, short", "seconds": 0.5, "match": "pop bubble", "category": "pop"},
+        {"id": "click", "text": "clean single mouse click", "seconds": 0.5, "match": "click mouse", "category": "click"},
+        {"id": "shutter", "text": "camera shutter click", "seconds": 0.6, "match": "camera shutter", "category": "camera"},
+        {"id": "typing", "text": "fast typing on a laptop keyboard", "seconds": 2, "match": "typing keyboard", "category": "typing"},
+        {"id": "success", "text": "bright two-note success chime", "seconds": 1.2, "match": "success chime ding", "category": "ding"},
+        {"id": "coins", "text": "handful of coins dropping onto a table", "seconds": 1.5, "match": "coin cash money", "category": "cash"},
+        {"id": "tabla", "text": "short tabla flourish ending on a strong hit", "seconds": 1.5, "match": "drum hit", "category": "drum"},
+        {"id": "laugh", "text": "small studio audience laughing", "seconds": 3, "match": "crowd laugh applause", "category": "crowd"},
     ],
     "music": [
         {"id": "bollypop", "text": "upbeat Bollywood-pop instrumental bed, 100 bpm, no vocals", "seconds": 30, "match": "upbeat happy pop energetic"},
@@ -104,9 +126,16 @@ def _library_pick(kind: str, match: str) -> Path | None:
     return Path(pool[best]["file"])
 
 
+def seed_for(prompt_id: str) -> int:
+    """A fixed seed per prompt: a generator whose command takes `{seed}` then makes a file that can be re-made and proven."""
+    import hashlib
+
+    return int(hashlib.sha1(prompt_id.encode()).hexdigest()[:8], 16) % 2**31
+
+
 def _run(cmd: list[str], prompt: dict, out: Path) -> None:
     args = [a.replace("{prompt}", prompt["text"]).replace("{seconds}", str(prompt.get("seconds") or 0)).replace("{out}", str(out))
-            .replace("{lang}", prompt.get("lang", "")) for a in cmd]
+            .replace("{lang}", prompt.get("lang", "")).replace("{seed}", str(seed_for(prompt["id"]))) for a in cmd]
     subprocess.run(args, check=True, capture_output=True, timeout=GENERATE_TIMEOUT_S)
     if not out.exists() or out.stat().st_size == 0:
         raise ListenError(f"the generator wrote nothing to {out.name}")
@@ -175,7 +204,9 @@ def prepare(kind: str, root: Path | None = None, *, gens: dict[str, dict] | None
                 spend.paid_call(gid, spec, {"prompt": p["text"], "seconds": p.get("seconds") or 0, "set": kind}, dst,
                                 lambda: run(spec["cmd"], p, dst), chars=len(p["text"]), seconds=float(p.get("seconds") or 0),
                                 what=f"listening test {kind}: {p['id']}")
-                manifest["outputs"].append({"prompt": p["id"], "model": gid, "file": str(dst.relative_to(root)), "seconds": round(time.time() - t0, 1)})
+                manifest["outputs"].append({"prompt": p["id"], "model": gid, "file": str(dst.relative_to(root)), "seconds": round(time.time() - t0, 1),
+                                            "text": p["text"], **({"category": p["category"]} if p.get("category") else {}),
+                                            **({"seed": seed_for(p["id"])} if any("{seed}" in a for a in spec["cmd"]) else {})})
             except (subprocess.SubprocessError, OSError, ListenError, KeyError, RuntimeError) as exc:  # RuntimeError: spend.ApprovalNeeded
                 manifest["generators"][gid].setdefault("failures", []).append(f"{p['id']}: {type(exc).__name__}: {exc}"[:300])
     atomic_write_json(out_dir / "manifest.json", manifest)
@@ -215,14 +246,20 @@ def blind(kind: str, root: Path | None = None) -> list[dict]:
     p = root / kind / "pairs.json"
     if not p.exists():
         return []
-    text = {x["id"]: x["text"] for x in PROMPTS[kind]}
+    text = {o["prompt"]: o["text"] for o in json.loads((root / kind / "manifest.json").read_text()).get("outputs", []) if o.get("text")} \
+        if (root / kind / "manifest.json").exists() else {}
+    text.update({x["id"]: x["text"] for x in PROMPTS[kind]})
     done = {v["pair"] for v in _votes(kind, root)}
     return [{"id": x["id"], "prompt": text.get(x["prompt"], x["prompt"]), "A": x["A"]["file"], "B": x["B"]["file"], "done": x["id"] in done}
             for x in json.loads(p.read_text())]
 
 
 def _votes(kind: str, root: Path) -> list[dict]:
-    f = root / kind / "results.json"
+    return _votes_in(root / kind)
+
+
+def _votes_in(d: Path) -> list[dict]:
+    f = d / "results.json"
     return json.loads(f.read_text()).get("votes", []) if f.exists() else []
 
 
@@ -238,16 +275,17 @@ def vote(kind: str, pair_id: str, choice: str, usable_a: bool, usable_b: bool, r
     atomic_write_json(root / kind / "results.json", {"votes": votes})
 
 
-def summary(kind: str, root: Path | None = None) -> dict:
-    """Per model: comparisons, win rate (ties count half), usable rate, mean generation time, and the decision."""
-    root = _root(root)
-    pairs_ = {x["id"]: x for x in json.loads((root / kind / "pairs.json").read_text())}
-    m = json.loads((root / kind / "manifest.json").read_text())
+def summary(kind: str, root: Path | None = None, *, folder: Path | None = None) -> dict:
+    """Per model: comparisons, win rate (ties count half), usable rate, mean generation time, and the decision.
+    `folder`: an archived round (e.g. eval/listening/sfx-round1) instead of the current one."""
+    d = folder or _root(root) / kind
+    pairs_ = {x["id"]: x for x in json.loads((d / "pairs.json").read_text())}
+    m = json.loads((d / "manifest.json").read_text())
     gen_s: dict[str, list[float]] = {}
     for o in m["outputs"]:
         gen_s.setdefault(o["model"], []).append(o.get("seconds") or 0.0)
     stats: dict[str, dict] = {}
-    for v in _votes(kind, root):
+    for v in _votes_in(d):
         pr = pairs_.get(v["pair"])
         if not pr:
             continue
@@ -269,6 +307,82 @@ def summary(kind: str, root: Path | None = None) -> dict:
             decision = "not yet"
         rows[model] = {"comparisons": s["n"], "win_rate": round(win, 3), "usable_rate": round(usable, 3),
                        "mean_generation_s": round(sum(gen_s.get(model, [0])) / max(1, len(gen_s.get(model, []))), 1), "decision": decision}
-    return {"set": kind, "votes": len(_votes(kind, root)), "pairs": len(pairs_), "rule": f"adopt when usable ≥ {ADOPT_USABLE:.0%} and it beats the "
+    return {"set": kind, "votes": len(_votes_in(d)), "pairs": len(pairs_), "rule": f"adopt when usable ≥ {ADOPT_USABLE:.0%} and it beats the "
             f"{'fallback' if kind in FALLBACK else 'other voices'} in more than {ADOPT_WIN:.0%} of comparisons", "models": rows,
             "generators": m["generators"]}
+
+
+def _trim(src: Path, dst: Path, *, floor_db: float = -50.0, tail_ms: int = 60, fade_ms: int = 15) -> None:
+    """The generator pads every file to the requested length: cut near-silence at both ends (so the SFX peak sits where
+    the menu says and the length ranks fairly against library files), cap at the library maximum, fade the end."""
+    import numpy as np
+    import soundfile as sf
+
+    from reel import library
+
+    data, rate = sf.read(str(src), dtype="float32", always_2d=True)
+    loud = np.flatnonzero(np.abs(data).max(axis=1) > 10 ** (floor_db / 20))
+    if loud.size == 0:
+        raise ListenError(f"{src.name} is silent")
+    start = max(0, int(loud[0]) - int(rate * 0.005))
+    end = min(len(data), int(loud[-1]) + int(rate * tail_ms / 1000), start + int(rate * library.SFX_MAX_S))
+    out = data[start:end].copy()
+    n = min(len(out), int(rate * fade_ms / 1000))
+    if n:
+        out[-n:] *= np.linspace(1.0, 0.0, n, dtype=np.float32)[:, None]
+    sf.write(str(dst), out, rate, subtype="PCM_24")
+
+
+def adopt(kind: str = "sfx", root: Path | None = None, *, folder: Path | None = None, assets_root: Path | None = None,
+          gens: dict[str, dict] | None = None, reg=None) -> dict:
+    """Put the generated files the owner judged into the library — only from a model the set adopted, and only the files
+    the owner ticked "I'd use it in a client reel". Each is trimmed, filed under its prompt's category and indexed with
+    its full provenance (prompt, seed, model + weights, which vote). Re-running adds nothing new."""
+    import hashlib
+    import tempfile
+
+    from reel import assets as assets_mod
+    from reel import library
+
+    if kind != "sfx":
+        raise ListenError("only generated SFX join a library so far")
+    d = folder or _root(root) / kind
+    m = json.loads((d / "manifest.json").read_text())
+    pairs_ = {x["id"]: x for x in json.loads((d / "pairs.json").read_text())}
+    decided = summary(kind, folder=d)["models"]
+    specs = declared() if gens is None else gens
+    known = {p["id"]: p for p in SFX_ROUND1 + PROMPTS["sfx"]}
+    added: list[dict] = []
+    skipped: list[dict] = []
+    seen: set[str] = set()
+    for v in _votes_in(d):
+        pr = pairs_.get(v["pair"])
+        for side in ("A", "B") if pr else ():
+            o = pr[side]
+            gid = o["model"]
+            if gid == FALLBACK.get(kind) or gid in REFERENCE_ONLY or o["file"] in seen:
+                continue
+            seen.add(o["file"])
+            decision = (decided.get(gid) or {}).get("decision", "no votes")
+            p = known.get(o["prompt"], {})
+            cat, text = o.get("category") or p.get("category"), o.get("text") or p.get("text") or o["prompt"]
+            why = (f"{gid} is not adopted ({decision})" if decision != "adopt" else
+                   "not ticked usable" if not v[f"usable_{side.lower()}"] else "no category for this prompt" if not cat else "")
+            if why:
+                skipped.append({"file": o["file"], "why": why})
+                continue
+            g = m["generators"].get(gid) or {}
+            check_licence(gid, g, reg)  # the licence row must still be there and usable today
+            src = d.joinpath(*Path(o["file"]).parts[1:])  # manifest paths start with the set name; the folder may be an archive
+            sha = hashlib.sha256(src.read_bytes()).hexdigest()
+            prov = {"name": text, "generated_by": gid, "prompt": text, "seed": o.get("seed"), "model_commit": g.get("commit"),
+                    "code_commit": (specs.get(gid) or {}).get("code_commit"), "weights_sha256": g.get("weights_sha256"),
+                    "generated_sha256": sha, "judged_in": f"{d.name}:{v['pair']}"}
+            with tempfile.TemporaryDirectory() as tmp:
+                t = Path(tmp) / f"{o['prompt']}-{sha[:8]}.wav"
+                _trim(src, t)
+                e = library.add_file(t, kind="sfx", licence_id=g["licence_id"], source=(specs.get(gid) or {}).get("source") or gid,
+                                     category=cat, root=assets_root or assets_mod.ASSETS_DIR,
+                                     extra={k: val for k, val in prov.items() if val is not None})
+            added.append({"id": e["id"], "category": cat, "name": text, "duration_ms": e["duration_ms"]})
+    return {"added": added, "skipped": skipped}

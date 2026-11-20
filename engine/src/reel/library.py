@@ -39,7 +39,9 @@ SFX_CATEGORIES: list[tuple[str, tuple[str, ...]]] = [
 SFX_MAX_S = 6.0
 # typical length per category in short-form edits (craft playbook: whoosh ≈ transition, riser into a reveal)
 TYPICAL_MS = {"riser": 2500, "whoosh": 700, "swipe": 400, "boom": 1500, "hit": 700, "glitch": 500, "pop": 200,
-              "click": 120, "ding": 800, "cash": 900, "camera": 400, "typing": 1500}  # longer files are ambiences/music beds, not edit SFX
+              "click": 120, "ding": 800, "cash": 900, "camera": 400, "typing": 1500,  # longer files are ambiences/music beds, not edit SFX
+              # Indian cues (generated, filed by explicit category — never by file-name keywords, so a re-index can't move pack files)
+              "whistle": 2000, "horn": 900, "crowd": 2000, "drum": 600}
 
 
 def _id(prefix: str, path: Path | str) -> str:
@@ -156,10 +158,11 @@ def index_music(folder: Path, *, source: str, license_: str, rel_to: Path | None
 
 
 def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url: str = "", attribution: str = "", credit: str = "",
-             category: str | None = None, mood: str | None = None, root: Path = assets_mod.ASSETS_DIR) -> dict:
+             category: str | None = None, mood: str | None = None, root: Path = assets_mod.ASSETS_DIR, extra: dict | None = None) -> dict:
     """Add ONE hand-picked file to a library with its provenance (asset-library phase C). The licence must be a row in
     assets/licenses/registry.yaml and not blocked; a licence that needs attribution needs the attribution text. The file
-    is copied under assets/<kind>/added/<source>/ and measured like an indexed one. Never a bulk download."""
+    is copied under assets/<kind>/added/<source>/ and measured like an indexed one. Never a bulk download.
+    `extra`: more provenance (a generated file's prompt, seed, model commit…); it can't override the licence fields."""
     import datetime as dt
     import shutil
 
@@ -180,7 +183,7 @@ def add_file(path: Path, *, kind: str, licence_id: str, source: str, source_url:
     dest.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(path, dest)
     stored = _stored_path(dest, root)
-    prov = {"source": source, "license": lic.title, "licence_id": lic.id, "source_url": source_url, "attribution": attribution,
+    prov = {**(extra or {}), "source": source, "license": lic.title, "licence_id": lic.id, "source_url": source_url, "attribution": attribution,
             **({"credit": credit} if credit else {}), "sha256": hashlib.sha256(dest.read_bytes()).hexdigest(),
             "downloaded_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
     if kind == "sfx":
