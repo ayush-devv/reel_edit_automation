@@ -490,8 +490,8 @@ def gates(report: dict) -> list[qa.GateResult]:
                           for tc, s, lv in loud)) if loud else
                       f"every measured cut is on quiet sound (≥ {boundaries.QUIET_DB:.0f} dB under speech or at the noise floor)"
                       + (f"; not measured (no perception audio): {', '.join(unmeasured)}" if unmeasured else ""),
-                      fix_hint="Move the cut to a quiet point (a pause or the gap before a breath), or keep the run-together words "
-                               "in one shot; re-compiling snaps edges to the nearest quiet point.",
+                      fix_hint="Compile already moved each edge to the nearest quiet point it could reach; what is left needs a "
+                               "story change: start or end the line where the speaker pauses, or keep the run-together words in one line.",
                       measured={"quiet_db": boundaries.QUIET_DB, "edges": [{"tc": tc, "side": s, **lv} for tc, s, lv in loud],
                                 "not_measured": unmeasured,
                                 "asr_in_word": sum(len(c["in_word"]) for c in cuts)}),

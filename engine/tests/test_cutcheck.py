@@ -67,8 +67,14 @@ def test_prepare_then_summary(tmp_path):
     assert not b["old_gate"] and not b["new_rule"]["clean"] and b["new_rule"]["rel_db_out"] > -5
     assert a["t_s"] == 1.0 and a["file"] == "p1/01.mp4"
     assert set(a["new_rule"]) >= {"clean", "rel_db_out", "rel_db_in"}
-    for s in m["snippets"]:  # the stored levels reproduce the rule exactly
-        assert cutcheck.rule_clean(s["new_rule"], boundaries.QUIET_DB) == s["new_rule"]["clean"]
+    lv = boundaries.load_levels(ws, "c01", cache=False)  # the calibration knob is the gate's rule, side by side
+    for s, (t_out, t_in) in ((a, (1_000_000, 2_000_000)), (b, (3_000_000, 5_000_000))):
+        gate = [boundaries.cut_report(lv, t)["clean"] for t in (t_out, t_in)]
+        assert s["new_rule"]["clean"] == all(gate)
+        for q in (15, 25, 35):  # and re-evaluating at another QUIET_DB agrees with clean_cut at that QUIET_DB
+            with pytest.MonkeyPatch.context() as mp:
+                mp.setattr(boundaries, "QUIET_DB", float(q))
+                assert cutcheck.rule_clean(s["new_rule"], q) == all(boundaries.clean_cut(lv, t) for t in (t_out, t_in))
     info = tools.ffprobe_json(out / a["file"])
     v = next(x for x in info["streams"] if x["codec_type"] == "video")
     assert v["width"] == cutcheck.WIDTH and any(x["codec_type"] == "audio" for x in info["streams"])
