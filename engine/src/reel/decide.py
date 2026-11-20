@@ -21,7 +21,7 @@ from reel import brief as brief_mod
 from reel.compile import ClipInfo, dry_run
 from reel.schemas.perception import WordTable
 from reel.schemas.plan import FinishPlan, Revision, StoryPlan
-from reel.validate import Issue, apply_story_patch, errors, validate_finish, validate_story
+from reel.validate import Issue, apply_story_patch, errors, story_seconds, validate_finish, validate_story, validate_style
 from reel.workspace import Workspace, atomic_write_bytes, atomic_write_json
 
 PERSONAS = Path(__file__).parent / "personas"
@@ -55,6 +55,7 @@ class Inputs:
     vad: dict[str, list[list[int]]] | None = None
     scenes: dict[str, list[int]] | None = None
     window: list[tuple[str, int, int]] | None = None  # Clip Factory reel: the part of the recording it may use
+    style: object | None = None  # reel.styles.Style the brief names (house style), or None
 
     @property
     def source_s(self) -> float:
@@ -74,7 +75,7 @@ class Inputs:
 
 
 def load_inputs(ws: Workspace, brief_path: str | None = None, brand_path: str | None = None) -> Inputs:
-    from reel import clipfactory, licences
+    from reel import clipfactory, licences, styles
 
     brief = brief_mod.load_brief(brief_path)
     idx = project.indexes(ws)
@@ -83,7 +84,8 @@ def load_inputs(ws: Workspace, brief_path: str | None = None, brand_path: str | 
     return Inputs(ws=ws, words=project.word_table(ws), clips=project.clip_infos(ws), fps=project.project_fps(ws),
                   idx=idx, kids=knowledge.node_ids(), edges=project.edges(ws),
                   brief=brief, brand=brief_mod.load_brand(brand_path),
-                  vad=project.vad_speech(ws), scenes=project.scene_cuts(ws), window=clipfactory.load_window(ws))
+                  vad=project.vad_speech(ws), scenes=project.scene_cuts(ws), window=clipfactory.load_window(ws),
+                  style=styles.for_brief(use_brief))  # an unknown style name fails here, loudly
 
 
 def _allowed(idx, items: dict[str, dict]) -> dict[str, dict]:
@@ -233,14 +235,19 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
         lines.append(f"- `{r['id']}` {b.get('duration_ms', 0) / 1000:.1f} s · {b.get('shot', '?')}, {b.get('motion', '?')}, {b.get('mood', '')} — "
                      f"{b.get('description', b.get('name', ''))} ({b.get('source', 'library')})" + (f" — {'; '.join(notes)}" if notes else ""))
     lines.append("")
-    from reel import client_memory
+    from reel import client_memory, styles
     from reel.clipfactory import batch_style
 
     client_style = client_memory.pack_md(client_memory.profile(inp.ws))
     if client_style:
         lines += [client_style]
+    house = styles.pack_md(inp.style, inp.brand)  # after client memory: the chosen style wins over the learned one
+    if house:
+        lines += [house]
+    fixed = {k for k in ("caption_family", "look") if getattr(inp.style, k, None) and k in getattr(inp.style, "locked", [])}
+    fixed |= {k for k in ("caption_family", "look") if inp.brand and getattr(inp.brand, k)}
     style = batch_style(inp.ws)
-    if style and not (inp.brand and inp.brand.caption_family and inp.brand.look):
+    if style and fixed != {"caption_family", "look"}:
         lines += ["# This reel is one of a set from the same recording", "",
                   f"Its sibling `{style['from']}` uses caption family `{style['caption_family']}` and look `{style['look']}`. Keep both so the set "
                   "looks like one series, unless this footage really differs (then say why in your plan's reasons).", ""]
@@ -331,6 +338,8 @@ def _check_story(inp: Inputs):
 def _check_finish(inp: Inputs, story: StoryPlan):
     def check(fin: FinishPlan) -> list[Issue]:
         issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
+        if inp.style is not None:  # house style: locked fields are errors, the rest warnings; brand-kit fields skipped
+            issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
         if fin.hook_title.style == "behind" and fin.hook_title.text.strip() and story.items:
             faces_p = inp.ws.path("perception", "faces.json")
             faces = json.loads(faces_p.read_text()) if faces_p.exists() else {}
