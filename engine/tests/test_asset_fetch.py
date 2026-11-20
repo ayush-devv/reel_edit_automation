@@ -46,7 +46,8 @@ def test_kenney_and_procedural_names_categorise():
     for r in procedural_sfx.recipes():
         assert library.sfx_category(Path(f"{r.name}.wav")) == r.category, r.name
     cats = {r.category for r in procedural_sfx.recipes()}
-    assert cats == set(library.TYPICAL_MS), "every editor SFX category has procedural variants"
+    assert cats == set(library.TYPICAL_MS) - library.RECORDING_ONLY, "every core editor SFX category has procedural variants"
+    assert not cats & library.RECORDING_ONLY  # Indian cues are recordings only, never synthesised
     assert all(sum(r.category == c for r in procedural_sfx.recipes()) >= 3 for c in cats)
 
 

@@ -42,6 +42,8 @@ TYPICAL_MS = {"riser": 2500, "whoosh": 700, "swipe": 400, "boom": 1500, "hit": 7
               "click": 120, "ding": 800, "cash": 900, "camera": 400, "typing": 1500,  # longer files are ambiences/music beds, not edit SFX
               # Indian cues (generated, filed by explicit category — never by file-name keywords, so a re-index can't move pack files)
               "whistle": 2000, "horn": 900, "crowd": 2000, "drum": 600}
+# Categories that only ever hold real (or adopted generated) recordings: no procedural fallback is synthesised for them
+RECORDING_ONLY = frozenset({"whistle", "horn", "crowd", "drum"})
 
 
 def _id(prefix: str, path: Path | str) -> str:
