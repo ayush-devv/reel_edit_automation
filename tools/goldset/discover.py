@@ -228,8 +228,15 @@ def discover(channels: list[dict], *, yt, state: State, root: Path = ROOT, short
         h = c["handle"]
         ch = state.channels.get(h)
         if ch is None or relist:
-            shorts = yt.list_tab(h, "shorts", shorts_n)
-            vids = yt.list_tab(h, "videos", episodes_n * 3)  # the videos tab mixes in short uploads: list more, keep long ones
+            try:
+                shorts = yt.list_tab(h, "shorts", shorts_n)
+                vids = yt.list_tab(h, "videos", episodes_n * 3)  # the videos tab mixes in short uploads: list more, keep long ones
+            except RateLimited:
+                raise
+            except Exception as exc:  # noqa: BLE001 — a wrong handle or a channel without a Shorts tab: skip that channel
+                log(f"{h}: listing failed — {_first_line(exc)}")
+                summary[h] = {"shorts": 0, "episodes": 0, "pairs": [], "error": _first_line(exc)}
+                continue
             eps = [v for v in vids if v.get("duration") is None or v["duration"] > MIN_EPISODE_S][:episodes_n]
             ch = state.channels[h] = {"language": c["language"], "genre": c["genre"], "listed": time.time(), "shorts": shorts, "episodes": eps}
             state.save()
@@ -240,8 +247,8 @@ def discover(channels: list[dict], *, yt, state: State, root: Path = ROOT, short
         return summary
     for c in channels:
         h = c["handle"]
-        ch = state.channels[h]
-        if not ch["episodes"]:
+        ch = state.channels.get(h)
+        if not ch or not ch["episodes"]:  # listing failed, or nothing long to cut from
             continue
         _download_audio(ch, state, yt, root, src / h.lstrip("@") / "audio", log)  # 2. audio only
         _score(ch, state, root, load_audio, log)  # 3. fingerprints

@@ -177,6 +177,13 @@ def test_a_wrong_downloaded_window_is_rejected_not_kept(tmp_path):
     assert not (tmp_path / "samples" / "gold" / "pod_sA").exists() and (tmp_path / "samples" / "_rejected" / "pod_sA").exists()
 
 
+def test_a_channel_that_cannot_be_listed_is_skipped(tmp_path):
+    state = dv.State(tmp_path / "state.json")
+    chans = [{"handle": "@nope", "language": "hi", "genre": dv.DEFAULT_GENRE}, *CHANNELS]
+    out = dv.discover(chans, yt=FakeYT(), state=state, root=tmp_path, load_audio=_load, log=lambda s: None)
+    assert "error" in out["@nope"] and "@nope" not in state.channels and out["@pod"]["pairs"] == ["pod_sA"]
+
+
 def test_max_pairs_per_channel(tmp_path):
     out, state = _run(tmp_path, FakeYT(), max_pairs=0)
     assert out["@pod"]["pairs"] == [] and not state.pairs
