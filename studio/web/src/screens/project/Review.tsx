@@ -263,8 +263,9 @@ function LabelControl({ p }: { p: Project }) {
   };
   return (
     <Panel title="Would you post this?">
-      <p className="mb-3 text-fg-secondary">Your answer trains the Reviewer’s calibration (Quality lab). Tick what decided it, for Yes or No.</p>
-      <fieldset aria-label="Reasons" className="mb-3 grid grid-cols-2 gap-x-4 gap-y-1">
+      <p className="mb-3 text-fg-secondary">Your answer trains the Reviewer’s calibration (Quality lab).</p>
+      <p className="mb-2 text-meta text-fg-primary">What’s wrong? Tick every problem on a No (optional on a Yes, for small issues). Never tick what was good.</p>
+      <fieldset aria-label="What's wrong" className="mb-3 grid grid-cols-2 gap-x-4 gap-y-1">
         {choices.map((r) => (
           <label key={r} className="flex items-center gap-2 text-meta text-fg-secondary">
             <input type="checkbox" className="accent-signal" checked={reasons.includes(r)} onChange={(e) => toggle(r, e.target.checked)} />

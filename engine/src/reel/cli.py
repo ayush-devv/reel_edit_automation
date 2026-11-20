@@ -939,7 +939,7 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--project", required=True)
     p.add_argument("--sendable", required=True, choices=["yes", "no"])
     p.add_argument("--note")
-    p.add_argument("--reasons", help="comma-separated: hook,story,pacing,cuts_audio,captions,graphics,look,sound_music,other")
+    p.add_argument("--reasons", help="what is wrong (problems only), comma-separated: hook,story,pacing,cuts_audio,captions,graphics,look,sound_music,other")
     p.set_defaults(func=_cmd_label)
 
     p = sub.add_parser("calibrate", help="Reviewer agreement + gate false-positive rates vs owner labels; --auto: pro finals + injected defects")

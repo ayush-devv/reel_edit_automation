@@ -18,7 +18,8 @@ from pathlib import Path
 from reel import config
 from reel.workspace import atomic_write_json
 
-# Why a reel is (not) sendable. Fixed set: the calibration maps Reviewer categories onto these (reviewer_cal.py).
+# What is wrong with a reel: problems only, never what was good (a Hold ticks every problem; a Sendable may tick small
+# ones). Fixed set: the calibration maps Reviewer categories onto these (reviewer_cal.py).
 REASONS = ("hook", "story", "pacing", "cuts_audio", "captions", "graphics", "look", "sound_music", "other")
 REASON_TEXT = {"hook": "Hook", "story": "Story", "pacing": "Pacing", "cuts_audio": "Cuts / clipped audio", "captions": "Captions",
                "graphics": "Graphics / titles", "look": "Look / framing", "sound_music": "Sound effects / music", "other": "Other"}
