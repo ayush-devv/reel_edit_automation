@@ -197,21 +197,31 @@ def _source_range(item_words: list[Word], clip_words: list[Word], clip: ClipInfo
 UNRELIABLE_SHARE = 0.15  # above this share of suspect/zero-length kept words, captions fall back to phrases
 
 
+HYPHEN_JOIN_US = 300_000  # two ASR tokens this close, one ending or starting with "-", are one hyphenated word
 SENTENCE_END = ".?!।॥"  # the danda (।) and double danda (॥) end Hindi sentences
 PUNCT = ".,!?;:।॥"
 
 
 def clean_caption_words(ws: list, prev_text: str | None = None) -> list:
     """Captions read like writing, not raw ASR: stutters ("i i thought") drop the repeat, "i" → "I",
-    and a line starts with a capital. The audio is unchanged; only the on-screen text is tidied."""
+    a line starts with a capital, and a hyphenated term the ASR split in two ("GLP" + "-1s," → "GLP-1s,";
+    "COVID-" + "19") is one caption word again. The audio is unchanged; only the on-screen text is tidied."""
+    joined: list = []
+    for w in ws:  # first put hyphenated terms back together, so every rule below sees the whole word
+        if joined and w.start_us - joined[-1].end_us <= HYPHEN_JOIN_US and (
+                (w.text[:1] == "-" and w.text[1:2].isalnum()) or (joined[-1].text[-1:] == "-" and w.text[:1].isalnum())):
+            joined[-1] = joined[-1].model_copy(update={"text": joined[-1].text + w.text, "end_us": max(joined[-1].end_us, w.end_us)})
+        else:
+            joined.append(w)
     out = []
-    for w in ws:
+    for w in joined:
         key = w.text.strip(PUNCT).casefold()
         if out and key and key == out[-1].text.strip(PUNCT).casefold():
             continue
         t = w.text
         core = t.strip(PUNCT)
-        if len(core) > 4 and core.isupper():  # ASR writes shouted words in caps ("ORANGE."); acronyms (≤ 4) stay
+        # ASR writes shouted words in caps ("ORANGE."); acronyms (≤ 4 letters) and names with digits (COVID-19) stay
+        if sum(c.isalpha() for c in core) > 4 and core.isupper() and not any(c.isdigit() for c in core):
             t = t.replace(core, core.lower())
         if key in ("i", "i'm", "i've", "i'll", "i'd"):
             t = "I" + t[1:]
@@ -220,6 +230,15 @@ def clean_caption_words(ws: list, prev_text: str | None = None) -> list:
             t = t[:1].upper() + t[1:]
         out.append(w.model_copy(update={"text": t}) if t != w.text else w)
     return out
+
+
+def _fixed(w, original, word_fixes: dict | None) -> str:
+    """A proofed word's text; when the caption word carries a joined hyphen piece ("GLP" + "-1s,"), the owner's fix
+    replaces only the word it was made on and the piece stays."""
+    fix = (word_fixes or {}).get(w.i)
+    if fix is None:
+        return w.text
+    return fix + w.text[len(original.text):] if w.end_us != original.end_us else fix
 
 
 def caption_text(text: str, script: str) -> str:
@@ -599,7 +618,7 @@ def compile_timeline(
         prev_caption = ws[-1].text if ws else prev_caption
         # one line per page (pro reference: 1–3 word pages on a fixed line); fuller pages only when speech is fast
         for group in balanced_pages(ws, max_words, page_char_budget(tokens)):
-            cw = [CaptionWord(i=w.i, text=caption_text((word_fixes or {}).get(w.i, w.text), cap_script), start_f=word_out_frame(w, it.id),
+            cw = [CaptionWord(i=w.i, text=caption_text(_fixed(w, by[w.i], word_fixes), cap_script), start_f=word_out_frame(w, it.id),
                               end_f=word_out_frame(w, it.id, end=True), emph=w.i in emph)
                   for w in group]
             start_f = cw[0].start_f

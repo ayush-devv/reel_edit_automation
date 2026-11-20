@@ -327,6 +327,25 @@ def test_shot_edges_snap_off_nearby_camera_cuts():
     assert start == 950_000
 
 
+def test_a_hyphenated_term_split_by_the_asr_is_one_caption_word():
+    """Gold reel Huberman GLP: the ASR wrote "GLP" + "-1s," and the caption read "the GLP -1s" (looks like a typo)."""
+    from reel.compile import _fixed, clean_caption_words
+
+    w = [Word(i=0, clip="c01", text="the", start_us=0, end_us=200_000),
+         Word(i=1, clip="c01", text="GLP", start_us=200_000, end_us=600_000),
+         Word(i=2, clip="c01", text="-1s,", start_us=600_000, end_us=900_000),
+         Word(i=3, clip="c01", text="COVID-", start_us=1_000_000, end_us=1_300_000),
+         Word(i=4, clip="c01", text="19", start_us=1_300_000, end_us=1_500_000),
+         Word(i=5, clip="c01", text="-", start_us=1_600_000, end_us=1_700_000),  # a lone dash is not a join
+         Word(i=6, clip="c01", text="-well", start_us=3_000_000, end_us=3_200_000)]  # too far apart: not a join
+    out = clean_caption_words(w, prev_text="So")
+    assert [x.text for x in out] == ["the", "GLP-1s,", "COVID-19", "-", "-well"]
+    assert [x.text for x in clean_caption_words([Word(i=9, clip="c01", text="ORANGE.", start_us=0, end_us=1)])] == ["Orange."]  # shouting still tidied
+    assert out[1].i == 1 and out[1].start_us == 200_000 and out[1].end_us == 900_000
+    assert _fixed(out[1], w[1], {1: "GLP"}) == "GLP-1s,"  # a proof fix on "GLP" keeps the joined "-1s,"
+    assert _fixed(out[0], w[0], {0: "The"}) == "The"
+
+
 def test_captions_do_not_capitalise_a_line_that_continues_a_sentence():
     from reel.compile import clean_caption_words
 
