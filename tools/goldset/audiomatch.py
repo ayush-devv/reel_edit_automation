@@ -37,12 +37,21 @@ def features(y: np.ndarray) -> np.ndarray:
     return f.astype(np.float32)  # (bands, frames)
 
 
-def match(short: np.ndarray, episode: np.ndarray) -> tuple[float, float, float, list[tuple[float, float]]]:
-    """(share of 2 s chunks found, span start s, span end s, [(short t, episode t)]) — densest 4-minute cluster."""
-    fs, fe = features(short), features(episode)
+def prepare(fe: np.ndarray) -> tuple[int, int, np.ndarray]:
+    """An episode's features ready for many Shorts: (frames, FFT size, spectrum). Compute once per episode."""
     n = fe.shape[1]
     size = 1 << int(np.ceil(np.log2(n + int(CHUNK_S * SR / HOP))))
-    E = np.fft.rfft(fe, size, axis=1)
+    return n, size, np.fft.rfft(fe, size, axis=1)
+
+
+def match(short: np.ndarray, episode: np.ndarray) -> tuple[float, float, float, list[tuple[float, float]]]:
+    """(share of 2 s chunks found, span start s, span end s, [(short t, episode t)]) — densest 4-minute cluster."""
+    return match_features(features(short), prepare(features(episode)))
+
+
+def match_features(fs: np.ndarray, prepared: tuple[int, int, np.ndarray]) -> tuple[float, float, float, list[tuple[float, float]]]:
+    """`match` on precomputed features: the Short's `features`, the episode's `prepare(features(...))`."""
+    n, size, E = prepared
     frames_per_s = SR / HOP
     clen, step = int(CHUNK_S * frames_per_s), int(STEP_S * frames_per_s)
     hits, chunks = [], 0
