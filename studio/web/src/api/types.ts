@@ -496,6 +496,24 @@ export interface OwnerLabelView {
   reason_text: Record<LabelReason, string>;
 }
 
+/** §1c cut check: blind snippets (the old gate's and the new rule's calls stay in the engine). */
+export type CutAnswer = "clipped" | "click" | "fine";
+export interface CutSnippet {
+  id: string;
+  project: string;
+  /** Path inside eval/cutcheck, for cutCheckMediaUrl. */
+  file: string;
+  answer: CutAnswer | null;
+}
+export interface CutCheck {
+  /** false: nothing prepared yet (`reel cutcheck prepare …`). */
+  ready: boolean;
+  created: number | null;
+  snippets: CutSnippet[];
+  answered: number;
+  total: number;
+}
+
 /** G2.5 listening test: blind pairs (no model names) and, once votes exist, the per-model result. */
 export type ListenSet = "sfx" | "music" | "voice";
 export interface ListenPair {

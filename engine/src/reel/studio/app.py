@@ -135,6 +135,11 @@ class VoteBody(BaseModel):
     usable_b: bool = False
 
 
+class CutVoteBody(BaseModel):
+    id: str = Field(min_length=1, max_length=300)
+    answer: Literal["clipped", "click", "fine"]
+
+
 class GateModeBody(BaseModel):
     mode: Literal["warn", "block"]
 
@@ -966,6 +971,36 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         f = (listen.ROOT / path).resolve()
         if "\x00" in path or not f.is_relative_to(base) or not f.is_file() or f.suffix.lower() not in (".wav", ".mp3", ".ogg", ".flac", ".m4a", ".aiff"):
             raise ApiError(404, "no such listening file")
+        return FileResponse(f)
+
+    # -------------------------------------------------------------- cut check (§1c): blind Clipped / Click / Fine
+
+    def cutcheck_root() -> Path:
+        return eval_root() / "cutcheck"
+
+    @app.get("/api/cutcheck")
+    def cutcheck():
+        from reel.studio import cutcheck_page
+
+        return cutcheck_page.listing(cutcheck_root())
+
+    @app.post("/api/cutcheck/vote", status_code=204)
+    def cutcheck_vote(body: CutVoteBody):
+        from reel.studio import cutcheck_page
+
+        try:
+            cutcheck_page.vote(cutcheck_root(), body.id, body.answer)
+        except cutcheck_page.CutCheckError as exc:
+            raise ApiError(400, str(exc)) from exc
+        return Response(status_code=204)
+
+    @app.get("/api/cutcheck/media/{path:path}")
+    def cutcheck_media(path: str):
+        from reel.studio import cutcheck_page
+
+        f = cutcheck_page.media_file(cutcheck_root(), path)
+        if f is None:
+            raise ApiError(404, "no such cut-check snippet")
         return FileResponse(f)
 
     @app.get("/api/costs")

@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.parse import parse_qs
 
 QUERY_TOKEN_PATHS = re.compile(
-    r"^/api/(projects/[^/]+/(events|media/.+|package\.zip)|libraries/(sfx|music|broll)/[^/]+/media|listening/(sfx|music|voice)/media/.+)$"
+    r"^/api/(projects/[^/]+/(events|media/.+|package\.zip)|libraries/(sfx|music|broll)/[^/]+/media|listening/(sfx|music|voice)/media/.+|cutcheck/media/.+)$"
 )
 
 

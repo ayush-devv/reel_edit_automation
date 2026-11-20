@@ -137,6 +137,9 @@ type JobRef = { job: Job };   // what every POST that starts work returns; SSE `
 | POST | /api/listening/{set}/prepare | — | `JobRef` (`reel listen prepare`) |
 | POST | /api/listening/{set}/vote | `{ pair, choice: "A" \| "B" \| "tie", usable_a, usable_b }` | 204 |
 | GET | /api/listening/{set}/media/{path} | `?token=` | a rendered file of that set only |
+| GET | /api/cutcheck | — | `{ ready, created, snippets: {id, project, file, answer \| null}[], answered, total }` (§1c): blind snippets from `<eval root>/cutcheck/manifest.json` (`reel cutcheck prepare`), in a fixed hashed order; never the old gate's or new rule's call. `ready: false` before any manifest |
+| POST | /api/cutcheck/vote | `{ id, answer: "clipped" \| "click" \| "fine" }` | 204; writes `<eval root>/cutcheck/results.json` `{votes: [{id, answer, at}]}`, a re-vote replaces the earlier one. 400 for an id not in the manifest |
+| GET | /api/cutcheck/media/{file} | `?token=` | a snippet the manifest lists, inside `eval/cutcheck/` only (range requests supported) |
 | GET | /api/projects/{id}/review-links | — | `{ links, notes, ready, choices: { checkin: {at, yes, note, name} \| null, hook: {at, option, name} \| null } }`. `ready` = something to show the client: a render, an open story check-in or a pending hook A/B. `choices` = the client's latest answers to what is open now (stamped: an answer to an older check-in or preview set is dropped). With an active link, this route also refreshes the watermarked copies (owner side only) |
 | POST | /api/projects/{id}/review-links | `{ hours }` | the link; 409 when there's nothing to show yet |
 | GET | /r/{link} | no token (the link is the key) | the client page: the reel + notes once rendered; before that the hook A/B pick and/or the story check-in (summary, lines, suggestions as tick boxes, a note; the engine's reasons stay internal); otherwise "the edit is in progress". 410 when expired or turned off |

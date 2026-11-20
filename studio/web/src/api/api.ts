@@ -5,6 +5,8 @@ import type {
   Brief,
   ClientStyle,
   ClipsBoard,
+  CutAnswer,
+  CutCheck,
   Listening,
   ListenSet,
   StoryCheckin,
@@ -129,6 +131,10 @@ export interface Api {
   prepareListening(set: ListenSet): Promise<JobRef>;
   voteListening(set: ListenSet, vote: { pair: string; choice: "A" | "B" | "tie"; usable_a: boolean; usable_b: boolean }): Promise<void>;
   listeningMediaUrl(set: ListenSet, path: string): string;
+  /** §1c cut check: blind snippets, one vote each (a re-vote replaces the earlier one). */
+  cutCheck(): Promise<CutCheck>;
+  voteCutCheck(id: string, answer: CutAnswer): Promise<void>;
+  cutCheckMediaUrl(file: string): string;
   /** C3: switch a QA gate between warn and block (block only once calibration cleared it). */
   setGateMode(gate: string, mode: "warn" | "block"): Promise<{ gate: string; mode: string; recomputed: number }>;
   costs(days?: number): Promise<Costs>;

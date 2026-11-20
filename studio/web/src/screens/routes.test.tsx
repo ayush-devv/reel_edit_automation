@@ -22,6 +22,7 @@ const ROUTES: [string, RegExp | string][] = [
   ["/studio/quality", "Quality lab"],
   ["/studio/settings", "Health"],
   ["/studio/listening", "Listening test"],
+  ["/studio/cutcheck", "Cut check"],
 ];
 
 describe("every route renders in mock mode", () => {
@@ -256,6 +257,29 @@ describe("adjust validation display (FR-8, AC-12)", () => {
     fireEvent.click(screen.getByRole("checkbox", { name: "I’d use B in a client reel" }));
     fireEvent.click(screen.getByRole("button", { name: "B is better" }));
     expect(await screen.findByText("Pair 2 of 3", undefined, T)).toBeInTheDocument();
+  });
+
+  it("the cut check takes blind answers by button and by key, then says it is done (§1c)", async () => {
+    const api = createMockApi();
+    render(<TestApp api={api} path="/studio/cutcheck" />);
+    expect(await screen.findByText("Snippet 1 of 3", undefined, T)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Clipped/ }));
+    expect(await screen.findByText("Snippet 2 of 3", undefined, T)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "3" });
+    expect(await screen.findByText("Snippet 3 of 3", undefined, T)).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: "2" });
+    expect(await screen.findByText("All snippets answered", undefined, T)).toBeInTheDocument();
+    expect(screen.getByText("3 of 3 answered")).toBeInTheDocument();
+    const got = await api.cutCheck();
+    expect(got.snippets.map((s) => s.answer)).toEqual(["clipped", "fine", "click"]);
+  });
+
+  it("the cut check explains how to prepare it when nothing exists", async () => {
+    const api = createMockApi();
+    api.cutCheck = async () => ({ ready: false, created: null, snippets: [], answered: 0, total: 0 });
+    render(<TestApp api={api} path="/studio/cutcheck" />);
+    expect(await screen.findByText("Nothing prepared yet", undefined, T)).toBeInTheDocument();
+    expect(screen.getByText("reel cutcheck prepare --gold")).toBeInTheDocument();
   });
 
   it("a long recording shows its Clips board and makes the picked reels (G2.2)", async () => {

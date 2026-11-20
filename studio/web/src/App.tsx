@@ -21,6 +21,7 @@ const Brands = lazy(() => import("./screens/studio/Brands"));
 const Quality = lazy(() => import("./screens/studio/Quality"));
 const Settings = lazy(() => import("./screens/studio/Settings"));
 const Listening = lazy(() => import("./screens/studio/Listening"));
+const CutCheck = lazy(() => import("./screens/studio/CutCheck"));
 
 function ProjectIndex() {
   const { id } = useParams();
@@ -49,6 +50,7 @@ export function AppRoutes() {
           <Route path="studio/quality" element={<Quality />} />
           <Route path="studio/settings" element={<Settings />} />
           <Route path="studio/listening" element={<Listening />} />
+          <Route path="studio/cutcheck" element={<CutCheck />} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
