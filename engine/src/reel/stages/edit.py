@@ -14,6 +14,7 @@ import shutil
 from fractions import Fraction
 from pathlib import Path
 
+from reel import boundaries
 from reel import brief as brief_mod
 from reel import claude_call, decide, mix, overlay, project, render, tools
 from reel import timebase as tb
@@ -256,11 +257,15 @@ FINISH = Stage(name="finish", input_hash=_finish_hash, outputs=lambda ctx: [ctx.
 
 
 def _compile_hash(ctx: StageContext) -> str:
+    # the sound-level envelopes (reel.boundaries) are built here, before hashing, so the first compile and every
+    # later check hash the same levels.json; no perception audio yet: no key, old hashes unchanged
+    lv = boundaries.ensure_cache(ctx.ws.root)
     return hash_inputs({f: _fp(ctx, f) for f in ("plan/story.json", "plan/finish.json", "perception/words.json",
                                                  "perception/edges.json", "source/manifest.json", "perception/palette.json",
                                                  "broll/index.json", "perception/vad.json", "perception/scenes.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
-                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script"), "v": VERSION})
+                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries"), "v": VERSION}
+                       | ({"levels": lv} if lv else {}))
 
 
 def _logo_source_fp(ctx: StageContext) -> str | None:
@@ -314,7 +319,7 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tu
     accent = (inp.brand.colors.accent or inp.brand.colors.primary) if inp.brand else None
     tl = compile_timeline(story, fin, inp.words, inp.clips, inp.fps, inp.idx, edges=inp.edges, brand_family=family, brand_tokens=tokens,
                           brand_look=inp.brand.look if inp.brand else None, word_fixes=fixes, brand_accent=accent, brand_logo=logo,
-                          vad=inp.vad, scene_cuts=inp.scenes)
+                          vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None)
     from reel import adapt
 
     pal = _read_json(ctx, "perception", "palette.json") or {}
