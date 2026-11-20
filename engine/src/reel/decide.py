@@ -398,7 +398,9 @@ def finish_pass(inp: Inputs, caller: Caller = claude_call.call) -> dict:
     fin: FinishPlan = d.plan
     atomic_write_json(ws.path("plan", "finish.json"), fin.model_dump(mode="json"))
     _save_session(ws, "finish", d.session_id)
-    return {"punch_ins": len(fin.punch_ins), "caption_family": fin.captions.family, "calls": d.calls, "cost_usd": d.cost_usd}
+    style_warn = [f"{w.path}: {w.message}" for w in d.warnings if w.code == "style_departure"]  # soft house-style fields
+    return {"punch_ins": len(fin.punch_ins), "caption_family": fin.captions.family, "calls": d.calls, "cost_usd": d.cost_usd,
+            **({"style_warnings": style_warn} if style_warn else {})}
 
 
 def _patched(story: StoryPlan, rev: Revision) -> tuple[StoryPlan, list[Issue]]:
@@ -449,6 +451,6 @@ def revise(inp: Inputs, request: str, caller: Caller = claude_call.call) -> dict
     atomic_write_bytes(ws.path("plan", "story_readback.txt"), readback(inp, new_story).encode())
     atomic_write_json(ws.path("plan", "finish.json"), rev.finish.model_dump(mode="json"))
     _save_session(ws, "finish", d.session_id)
-    kept_warnings = [w.message for w in d.warnings if w.code == "adjustment_reverted"]
+    kept_warnings = [w.message for w in d.warnings if w.code in ("adjustment_reverted", "style_departure")]
     return {"reply": rev.reply, "ops": len(rev.story_patch.ops), "calls": d.calls, "cost_usd": d.cost_usd,
             **({"warnings": kept_warnings} if kept_warnings else {})}

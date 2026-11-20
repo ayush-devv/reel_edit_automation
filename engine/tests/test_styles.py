@@ -198,6 +198,8 @@ def test_finish_pass_resumes_until_the_locked_style_is_followed(tmp_path):
 
     meta = decide.finish_pass(decide.load_inputs(ws, bp), caller)
     assert meta["calls"] == 2 and "style_locked" in prompts[1] and meta["caption_family"] == "minimal_calm"
+    soft = meta["style_warnings"]  # unlocked departures never block, but the owner sees them in the stage meta
+    assert any(w.startswith("captions.tokens.font:") for w in soft) and any(w.startswith("music.track:") for w in soft)
 
 
 def test_unknown_style_in_the_brief_fails_loudly(tmp_path):
@@ -230,11 +232,17 @@ def test_style_save_from_a_project_and_cli(tmp_path, capsys):
     assert cli.main(["style", "save", "--from", str(ws.root), "--name", "x", "--lock", "nonsense"]) == 2
 
 
-def test_manifest_cli_reports_counts_and_gaps(capsys):
-    from reel import cli
-
-    assert cli.main(["manifest"]) == 0
-    out = capsys.readouterr().out
+def test_manifest_cli_reports_counts_and_gaps(tmp_path, capsys):
     import re
 
+    import yaml
+
+    from reel import cli
+
+    p = tmp_path / "manifest.yaml"
+    p.write_text(yaml.safe_dump({"reels": [{"id": f"r{k}", "raw": "x", "language": "en", "split": "tuning"} for k in range(6)]}))
+    assert cli.main(["manifest", "--path", str(p)]) == 0
+    out = capsys.readouterr().out
     assert re.search(r"^en\s+6\s+0$", out, re.M) and "NOT met" in out and "hi + hinglish" in out
+    p.write_text(yaml.safe_dump({"reels": [{"id": "r1", "raw": "x", "language": "fr", "split": "tuning"}]}))
+    assert cli.main(["manifest", "--path", str(p)]) == 2 and "language 'fr'" in capsys.readouterr().out

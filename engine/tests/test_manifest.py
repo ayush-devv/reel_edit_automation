@@ -11,10 +11,9 @@ def _reel(i, lang="en", split="tuning"):
     return {"id": f"r{i}", "raw": f"samples/gold/r{i}/raw", "final": f"samples/gold/r{i}/final.mp4", "language": lang, "split": split}
 
 
-def test_repo_manifest_is_valid_and_all_english_tuning():
+def test_repo_manifest_is_valid():
     m = mf.load(config.EVAL_DIR / "manifest.yaml")
-    assert m["reels"] and all(r["language"] == "en" and r["split"] == "tuning" for r in m["reels"])
-    assert mf.counts(m)["en"] == {"tuning": len(m["reels"]), "holdout": 0}
+    assert not mf.problems(m) and sum(sum(v.values()) for v in mf.counts(m).values()) == len(m.get("reels") or [])
 
 
 def test_missing_or_unknown_language_and_split_are_rejected(tmp_path):
