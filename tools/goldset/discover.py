@@ -27,6 +27,7 @@ import argparse
 import json
 import os
 import random
+import re
 import shutil
 import sys
 import time
@@ -51,6 +52,28 @@ DEFAULT_GENRE = "genre.podcast_clip"
 
 class RateLimited(RuntimeError):
     pass
+
+
+# YouTube throttles yt-dlp with HTTP 429, or with a "confirm you're not a bot" / "session has been rate-limited" page
+THROTTLED = re.compile(r"HTTP Error 429|status(?: code)? 429|too many requests|rate.?limit|not a bot", re.I)
+# errors that will not go away on a retry: the video is skipped for good (anything else is retried next run)
+PERMANENT = re.compile(r"private video|members.only|join this channel|video unavailable|has been removed|no longer available|"
+                       r"account .* terminated|age.restricted|confirm your age|copyright", re.I)
+
+
+def is_throttled(message: str) -> bool:
+    return bool(THROTTLED.search(message.replace("’", "'")))
+
+
+def is_permanent(message: str) -> bool:
+    return bool(PERMANENT.search(message)) and not is_throttled(message)
+
+
+def _stop_if_throttled(exc: Exception) -> None:
+    if isinstance(exc, RateLimited):
+        raise exc
+    if is_throttled(str(exc)):
+        raise RateLimited(f"YouTube is throttling us ({_first_line(exc)}): stopped; state is saved, re-run later") from exc
 
 
 # ------------------------------------------------------------------ state (resumable)
@@ -172,8 +195,7 @@ class YouTube:
         try:
             return fn()
         except yt_dlp.utils.DownloadError as exc:
-            if "429" in str(exc) or "Too Many Requests" in str(exc):
-                raise RateLimited("YouTube answered HTTP 429 (too many requests): stopped; state is saved, re-run later") from exc
+            _stop_if_throttled(exc)
             raise
 
     def list_tab(self, handle: str, tab: str, n: int) -> list[dict]:
@@ -231,9 +253,8 @@ def discover(channels: list[dict], *, yt, state: State, root: Path = ROOT, short
             try:
                 shorts = yt.list_tab(h, "shorts", shorts_n)
                 vids = yt.list_tab(h, "videos", episodes_n * 3)  # the videos tab mixes in short uploads: list more, keep long ones
-            except RateLimited:
-                raise
             except Exception as exc:  # noqa: BLE001 — a wrong handle or a channel without a Shorts tab: skip that channel
+                _stop_if_throttled(exc)
                 log(f"{h}: listing failed — {_first_line(exc)}")
                 summary[h] = {"shorts": 0, "episodes": 0, "pairs": [], "error": _first_line(exc)}
                 continue
@@ -271,11 +292,11 @@ def _download_audio(ch: dict, state: State, yt, root: Path, cache: Path, log) ->
             continue
         try:
             state.audio[vid] = str(yt.audio(vid, cache).relative_to(root))
-        except RateLimited:
-            raise
-        except Exception as exc:  # noqa: BLE001 — members-only, private, removed: skip it, never stop the batch
-            state.unavailable[vid] = _first_line(exc)
-            log(f"  skip {vid}: {state.unavailable[vid]}")
+        except Exception as exc:  # noqa: BLE001 — one unreadable video never stops the batch
+            _stop_if_throttled(exc)
+            if is_permanent(str(exc)):  # members-only, private, removed: skipped for good
+                state.unavailable[vid] = _first_line(exc)
+            log(f"  skip {vid}: {_first_line(exc)}" + ("" if vid in state.unavailable else " (retried next run)"))
         state.save()
 
 
@@ -299,9 +320,8 @@ def _keep_pairs(h: str, ch: dict, state: State, yt, gold: Path, max_pairs: int, 
         else:
             try:
                 rec = _build(gid, h, ch, sh, eid, share, s, e, yt=yt, gold=gold, load_audio=load_audio, log=log)
-            except RateLimited:
-                raise
             except Exception as exc:  # noqa: BLE001 — one failed download must not stop the batch
+                _stop_if_throttled(exc)
                 rec = {"status": "failed", "channel": h, "error": _first_line(exc)}
                 log(f"  ✗ {gid}: {rec['error']}")
         state.pairs[gid] = rec

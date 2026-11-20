@@ -60,9 +60,10 @@ def _load(path: Path) -> np.ndarray:
 
 
 class FakeYT:
-    def __init__(self, *, limit_after: int | None = None, unavailable=(), wrong_window=False):
+    def __init__(self, *, limit_after: int | None = None, unavailable=(), wrong_window=False, errors: dict[str, str] | None = None):
         self.calls: list[tuple] = []
         self.limit_after, self.unavailable, self.wrong_window = limit_after, set(unavailable), wrong_window
+        self.errors = errors or {}  # video id → the error message its download raises
 
     def list_tab(self, handle, tab, n):
         self.calls.append(("list", handle, tab))
@@ -74,6 +75,8 @@ class FakeYT:
         self.calls.append(("audio", vid))
         if vid in self.unavailable:
             raise RuntimeError("ERROR: [youtube] members-only content")
+        if vid in self.errors:
+            raise RuntimeError(self.errors[vid])
         return _save(out_dir / f"{vid}.m4a", MEDIA[vid])
 
     def video(self, url, out, section=None):
@@ -177,6 +180,31 @@ def test_a_wrong_downloaded_window_is_rejected_not_kept(tmp_path):
     assert not (tmp_path / "samples" / "gold" / "pod_sA").exists() and (tmp_path / "samples" / "_rejected" / "pod_sA").exists()
 
 
+def test_throttle_and_permanent_messages():
+    for m in ("ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests",
+              "ERROR: [youtube] abc: Sign in to confirm you’re not a bot. Use --cookies-from-browser",
+              "The current session has been rate-limited by YouTube for up to an hour"):
+        assert dv.is_throttled(m) and not dv.is_permanent(m), m
+    assert not dv.is_throttled("ERROR: [youtube] x429abc: Private video") and dv.is_permanent("ERROR: [youtube] x429abc: Private video")
+    assert dv.is_permanent("Join this channel to get access to members-only content")
+    assert not dv.is_permanent("Connection reset by peer") and not dv.is_throttled("Connection reset by peer")
+
+
+def test_a_bot_check_stops_the_run_and_marks_nothing_unavailable(tmp_path):
+    with pytest.raises(dv.RateLimited, match="throttling"):
+        _run(tmp_path, FakeYT(errors={"sB": "ERROR: [youtube] sB: Sign in to confirm you're not a bot"}))
+    state = dv.State(tmp_path / "samples" / "_goldsrc" / "discover_state.json")
+    assert set(state.audio) == {"sA"} and not state.unavailable
+
+
+def test_a_transient_error_is_retried_on_the_next_run(tmp_path):
+    _, state = _run(tmp_path, FakeYT(errors={"sB": "ERROR: Connection reset by peer"}))
+    assert "sB" not in state.audio and not state.unavailable
+    yt = FakeYT()
+    _run(tmp_path, yt)
+    assert [c[1] for c in yt.calls if c[0] == "audio"] == ["sB"]
+
+
 def test_a_channel_that_cannot_be_listed_is_skipped(tmp_path):
     state = dv.State(tmp_path / "state.json")
     chans = [{"handle": "@nope", "language": "hi", "genre": dv.DEFAULT_GENRE}, *CHANNELS]
@@ -195,7 +223,7 @@ def test_http_429_from_yt_dlp_becomes_rate_limited():
 
     def boom():
         raise yt_dlp.utils.DownloadError("ERROR: Unable to download webpage: HTTP Error 429: Too Many Requests")
-    with pytest.raises(dv.RateLimited, match="429"):
+    with pytest.raises(dv.RateLimited, match="throttling"):
         yt._call(boom)
     with pytest.raises(yt_dlp.utils.DownloadError):
         yt._call(lambda: (_ for _ in ()).throw(yt_dlp.utils.DownloadError("Private video")))
