@@ -766,14 +766,14 @@ def _plan_inputs(args: argparse.Namespace):
 
 
 def _cmd_validate(args: argparse.Namespace) -> int:
-    from reel.validate import errors, validate_finish, validate_story
+    from reel.validate import errors, layout_face_issues, validate_finish, validate_story
 
     from reel.clipfactory import load_window
 
     ws, story, finish, words, clips, fps, idx, kids = _plan_inputs(args)
     issues = validate_story(story, words, set(clips), kids, window=load_window(ws))
     if finish is not None and not errors(issues):
-        issues += validate_finish(finish, story, words, idx, kids)
+        issues += validate_finish(finish, story, words, idx, kids) + layout_face_issues(ws, finish, story, words)
     print(json.dumps({"ok": not errors(issues), "issues": [i.as_dict() for i in issues]}, indent=2, ensure_ascii=False))
     return 0 if not errors(issues) else 2
 
@@ -781,13 +781,13 @@ def _cmd_validate(args: argparse.Namespace) -> int:
 def _cmd_compile(args: argparse.Namespace) -> int:
     from reel import project
     from reel.compile import compile_timeline
-    from reel.validate import errors, validate_finish, validate_story
+    from reel.validate import errors, layout_face_issues, validate_finish, validate_story
     from reel.workspace import atomic_write_json
 
     from reel.clipfactory import load_window
 
     ws, story, finish, words, clips, fps, idx, kids = _plan_inputs(args)
-    issues = validate_story(story, words, set(clips), kids, window=load_window(ws)) + (validate_finish(finish, story, words, idx, kids) if finish else [])
+    issues = validate_story(story, words, set(clips), kids, window=load_window(ws)) + (validate_finish(finish, story, words, idx, kids) + layout_face_issues(ws, finish, story, words) if finish else [])
     if errors(issues):
         print(json.dumps({"ok": False, "issues": [i.as_dict() for i in errors(issues)]}, indent=2, ensure_ascii=False))
         return 2

@@ -338,6 +338,7 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
                             f"Keep at most {EFFECTS_MAX}: effects lose their punch when they are everywhere.", "warning"))
 
     issues += validate_graphics(fin, items, order, uid, need_item, in_item, idx)
+    issues += validate_layouts(fin, story)  # structure only; the two-face rule needs perception (validate_layout_faces)
     issues += number_issues(fin, story, words)
 
     for n, b in enumerate(fin.broll):
@@ -365,6 +366,91 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
             if k not in knowledge_ids:
                 issues.append(Issue("unknown_knowledge", "knowledge_used", f"'{k}' is not a knowledge node id.", "Cite ids from the provided playbook.", "warning"))
     return issues
+
+
+# ------------------------------------------------------------------ split-screen layouts (finish.layouts)
+
+
+def validate_layouts(fin: FinishPlan, story: StoryPlan) -> list[Issue]:
+    """What a stacked item may not have, from the plans alone: a split screen never zooms (each half is framed on its own
+    face; a punch-in or a zoom transition would push a face out of its half)."""
+    issues: list[Issue] = []
+    order = [it.id for it in story.items]
+    seen: set[str] = set()
+    for n, lay in enumerate(fin.layouts):
+        path = f"layouts[{n}]"
+        if lay.item not in order:
+            issues.append(Issue("unknown_item", f"{path}.item", f"Story item '{lay.item}' does not exist.", f"Use one of {order}."))
+            continue
+        if lay.item in seen:
+            issues.append(Issue("duplicate_layout", f"{path}.item", f"Item {lay.item} has more than one layout.", "Keep one layout per item."))
+        seen.add(lay.item)
+        for k, p in enumerate(fin.punch_ins):
+            if p.item == lay.item:
+                issues.append(Issue("stack_punch_in", f"punch_ins[{k}]", f"Punch-in {p.id} is on item {lay.item}, which is a split screen (stack).",
+                                    f"Remove punch-in {p.id}, or remove the stack layout of {lay.item}: a split screen never zooms."))
+        k = order.index(lay.item)
+        touching = {lay.item} | ({order[k - 1]} if k > 0 else set())  # the cut into the item and the cut out of it
+        for j, t in enumerate(fin.transitions):
+            if t.type.value == "zoom" and t.after_item in touching:
+                issues.append(Issue("stack_zoom_transition", f"transitions[{j}].type",
+                                    f"A zoom transition at the cut after {t.after_item} touches split-screen item {lay.item}.",
+                                    "Use a hard cut or another transition type (blur, whip, dip) there."))
+    return issues
+
+
+def validate_layout_faces(fin: FinishPlan, story: StoryPlan, words: WordTable, faces: dict | None, speakers: dict | None = None) -> list[Issue]:
+    """A `stack` needs two people side by side through the whole item (perception/faces.json, speakers.json): two
+    comparable faces whose boxes don't overlap (reel.framing.face_pair) in at least STACK_MIN_SHARE of the item's face
+    samples, and not an over-the-shoulder angle (speakers.json sees one readable face: the other is the back of a head)."""
+    from reel import framing
+
+    items = {it.id: it for it in story.items}
+    by = words.by_index()
+    issues: list[Issue] = []
+    drop = "Remove this layout (a split screen needs both people on screen for the whole line), or stack an item from a wide two-shot."
+    for n, lay in enumerate(fin.layouts):
+        it = items.get(lay.item)
+        a, b = (by.get(it.word_start), by.get(it.word_end)) if it else (None, None)
+        if it is None or a is None or b is None:
+            continue  # validate_layouts / validate_story report these
+        path = f"layouts[{n}]"
+        clip_faces = (faces or {}).get(it.clip) or {}
+        window = [s for s in clip_faces.get("samples", []) if a.start_us <= s["t_us"] <= b.end_us]
+        if len(window) < framing.STACK_MIN_SAMPLES:
+            issues.append(Issue("stack_no_face_data", path, f"Item {lay.item} has {len(window)} face sample(s): too few to check that two people are on screen.",
+                                drop))
+            continue
+        pairs = sum(1 for s in window if framing.face_pair(s.get("faces")))
+        share = pairs / len(window)
+        if share < framing.STACK_MIN_SHARE:
+            two = sum(1 for s in window if len(s.get("faces") or []) >= 2) / len(window)
+            why = ("most of the time the shot shows one face" if two < 0.5 else
+                   "the second face comes and goes" if two < framing.STACK_MIN_SHARE else
+                   "the two faces overlap, or one is small, in the background")
+            issues.append(Issue("stack_needs_two_faces", path, f"Item {lay.item}: two people side by side in only {share:.0%} of its face samples "
+                                f"(needs {framing.STACK_MIN_SHARE:.0%}): {why}.", drop))
+            continue
+        sp = (speakers or {}).get(it.clip)
+        tracks = {t["id"]: t for t in (sp or {}).get("tracks") or []}
+        if framing.only_visible_face(a.start_us, b.end_us, sp, tracks) is not None:
+            issues.append(Issue("stack_back_of_head", path, f"Item {lay.item} is an over-the-shoulder angle: only one face can be read, the other "
+                                "is the back of a head.", drop))
+    return issues
+
+
+def layout_face_issues(ws, fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
+    """validate_layout_faces with the workspace's perception (nothing to read when the plan stacks nothing)."""
+    import json
+
+    if not fin.layouts:
+        return []
+
+    def load(name: str) -> dict | None:
+        p = ws.path("perception", name)
+        return json.loads(p.read_text()) if p.exists() else None
+
+    return validate_layout_faces(fin, story, words, load("faces.json"), load("speakers.json"))
 
 
 # ------------------------------------------------------------------ patches
