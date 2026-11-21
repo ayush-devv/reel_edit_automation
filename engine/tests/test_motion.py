@@ -104,7 +104,9 @@ def test_kinetic_stack_frames_hide_the_captions_and_build_word_by_word():
     assert m.end_f - m.start_f >= tb.us_to_frame(mo.MIN_US["kinetic_stack"], FPS)  # two short words still read
     step = tb.us_to_frame(mo.STACK_STAGGER_US, FPS)
     assert m.reveal_f == [m.start_f, m.start_f + step]  # no reveal words: an even build from from_word
-    assert tl.captions.hidden == [[m.start_f, m.end_f]]
+    # the captions hide while the stack's own words are said ('one trick'); the 1.2 s minimum runs on into 'to save', which
+    # the stack doesn't show, so the captions are back from 'to' (engine/polish: every word said stays readable)
+    assert tl.captions.hidden == [[m.start_f, _word_f(tl, 10)]] and _word_f(tl, 10) < m.end_f
     (box,) = m.boxes
     x0, y0, x1, y1 = mo.band_rect("center", 1080, 1920)
     assert (box.start_f, box.end_f) == (m.start_f, m.end_f) and box.y == pytest.approx(y0 / 1920, abs=1e-3)
@@ -379,7 +381,7 @@ def test_hidden_windows_are_part_of_the_caption_comparison():
 
 def test_preview_trim_cuts_motion_and_hidden_windows():
     tl = _tl([STACK, TILES])
-    n = tl.motion[0].end_f - 3
+    n = tl.captions.hidden[0][1] - 3  # inside the stack's caption-hide window
     t = preview.trim(tl, n)
     assert all(m.start_f < n and m.end_f <= n for m in t.motion) and [m.id for m in t.motion] == [m.id for m in tl.motion if m.start_f < n]
     assert all(b.end_f <= n for m in t.motion for b in m.boxes)

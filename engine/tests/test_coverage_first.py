@@ -40,10 +40,13 @@ def _codes(issues):
 
 # Pinned on 0068ea8 (engine/integration + mk-p0-fixes, before coverage-first): a P0 plan with motion, b-roll and a
 # transition. A plan without scenes or coverage must compile, digest and render exactly as before.
-# Re-pinned on engine/polish, deliberately: "graph" only (was "d6373f63815c879e"), because its full-frame b-roll now uses
-# the exact cutaway overlay (render.cutaway_overlay(exact=True)) like a reel with scenes.
-PINNED_0068EA8 = {"timeline": "28ba88f00da0cee7", "digest": "88ff08bf02354ff1", "plan_json": "bfdb9ed9a74c741a", "ffmpeg": "286645435a08bd93",
-                  "graph": "50b272e65895ff67", "remotion": "f03462c9501d8089", "props": "6d9023ee7f9c15b9"}
+# Re-pinned on engine/polish, deliberately:
+# - "graph" (was "d6373f63815c879e"): its full-frame b-roll now uses the exact cutaway overlay (render.cutaway_overlay(exact=True));
+# - "timeline", "remotion", "props" (were "28ba88f00da0cee7", "f03462c9501d8089", "6d9023ee7f9c15b9"): only captions.hidden
+#   moved. STACK ('ONE TRICK') hid the captions over its whole 1.2 s, into 'to save'; now only over the words it shows
+#   (compile.shown_windows). With shown_windows forced back to [start, end) the old three hashes come back.
+PINNED_0068EA8 = {"timeline": "1844a5ca4c463230", "digest": "88ff08bf02354ff1", "plan_json": "bfdb9ed9a74c741a", "ffmpeg": "286645435a08bd93",
+                  "graph": "50b272e65895ff67", "remotion": "3b8e3baeca9fff1a", "props": "36937bd3cd90c5f7"}
 
 
 def test_a_plan_without_coverage_renders_byte_identical(monkeypatch):
