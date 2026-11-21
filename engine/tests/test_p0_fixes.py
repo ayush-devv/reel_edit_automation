@@ -31,8 +31,9 @@ def test_momentary_max_matches_bs1770_on_a_tone():
 
 
 def test_cue_gain_puts_each_cue_its_distance_under_the_speech():
-    assert mo.speech_stem_lufs([(-24.75, 30.0)]) == pytest.approx(-24.75 + mo.SPEECH_STEM_OFFSET_DB, abs=0.05)
-    assert mo.speech_stem_lufs([(-20.0, 1.0), (-30.0, 3.0)]) == pytest.approx(-27.5 + mo.SPEECH_STEM_OFFSET_DB, abs=0.05)
+    for speech_db, stem in ((-24.75, -16.9), (-21.56, -16.5), (-20.58, -15.0)):  # the trial's three stems, within 0.7 dB
+        assert mo.speech_stem_lufs([(speech_db, 30.0)]) == pytest.approx(stem, abs=0.7)
+    assert mo.speech_stem_lufs([(-20.0, 1.0), (-30.0, 3.0)]) == mo.speech_stem_lufs([(-27.5, 1.0)])  # weighted by time
     assert mo.speech_stem_lufs([]) is None and mo.speech_stem_lufs([(-120.0, 5.0)]) is None
     speech = -17.0
     for role, under in mo.CUE_UNDER_SPEECH_DB.items():
@@ -73,7 +74,7 @@ def test_compile_measures_speech_from_the_clips_the_reel_uses():
     levels = {c: Levels(clip=c, db=np.full(20_000, -18.0), speech_db=-25.0, floor_db=-60.0) for c in CLIPS}
     tl = compile_timeline(_story(), _finish(motion=[STACK], sfx=[]), WORDS, CLIPS, FPS, idx, levels=levels)
     (land,) = [c for c in _cues(tl) if "land" in c.asset]
-    assert land.gain_db == pytest.approx(-25.0 + mo.SPEECH_STEM_OFFSET_DB - mo.CUE_UNDER_SPEECH_DB["land"] + 8.0, abs=0.1)
+    assert land.gain_db == pytest.approx(mo.speech_stem_lufs([(-25.0, 1.0)]) - mo.CUE_UNDER_SPEECH_DB["land"] + 8.0, abs=0.1)
 
 
 def test_the_committed_synth_index_carries_each_cues_loudness():
