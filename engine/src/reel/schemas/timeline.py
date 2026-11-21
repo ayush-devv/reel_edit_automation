@@ -100,12 +100,20 @@ class TransitionEvent(_Strict):
     frames: int = owned("ffmpeg")
 
 
+def _empty(v) -> bool:
+    return not v
+
+
 class CaptionWord(_Strict):
     i: int
     text: str = owned("remotion")
     start_f: int = owned("remotion")
     end_f: int = owned("remotion")
     emph: bool = owned("remotion", default=False)
+    # motion keyword_swap: this word in another face (script | serif | condensed | display) and colour; left out of the
+    # JSON when unset, so timelines and overlay props without motion stay byte-identical
+    face: str = owned("remotion", default="", exclude_if=_empty)
+    color: str = owned("remotion", default="", exclude_if=_empty)
 
 
 class CaptionPage(_Strict):
@@ -120,6 +128,7 @@ class CaptionTrack(_Strict):
     script: str = owned("remotion", default="latin")
     timing: str = owned("remotion", default="word")  # word = word-by-word highlight; phrase = page-level (fallback)
     pages: list[CaptionPage] = owned("remotion", default_factory=list)
+    hidden: list[list[int]] = owned("remotion", default_factory=list, exclude_if=_empty)  # [start_f, end_f) a motion element shows the line instead
 
 
 class Grade(_Strict):
@@ -179,6 +188,43 @@ class GraphicEvent(_Strict):
     count_end_f: int = owned("remotion", default=0)  # counter: frame where it reaches its value (the number is spoken); 0 = default pace
 
 
+class MotionBox(_Strict):
+    """Where a motion element can paint during [start_f, end_f), normalised to the output frame (the QA masks use it; the
+    kit draws inside it)."""
+
+    start_f: int = owned("remotion")
+    end_f: int = owned("remotion")
+    x: float = owned("remotion")
+    y: float = owned("remotion")
+    w: float = owned("remotion")
+    h: float = owned("remotion")
+
+
+class MotionEvent(_Strict):
+    """A motion-track element (FinishPlan.motion) on output frames, drawn by renderer/src/kit/<kind>.tsx.
+
+    number_tiles: tile i pops in the band on reveal_f[i] and docks into the tracker (upper band) on dock_f[i]; tracker segment
+    i fills from reveal_f[i] to reveal_f[i + 1] (the last to end_f). kinetic_stack: word k lands on reveal_f[k] (empty: a
+    fixed stagger from start_f)."""
+
+    id: str
+    kind: str = owned("remotion")
+    start_f: int = owned("remotion")
+    end_f: int = owned("remotion")
+    band: str = owned("remotion")
+    style: str = owned("remotion", default="")
+    text: str = owned("remotion", default="")
+    items: list[str] = owned("remotion", default_factory=list)
+    reveal_f: list[int] = owned("remotion", default_factory=list)
+    dock_f: list[int] = owned("remotion", default_factory=list)
+    icon: str = owned("remotion", default="")
+    mark: str = owned("remotion", default="")
+    color: str = owned("remotion", default="")  # the colour of its colour role (hex)
+    accent: str = owned("remotion", default="#FFD400")  # brand accent, else the caption emphasis colour
+    count: int = owned("remotion", default=0)
+    boxes: list[MotionBox] = owned("remotion", default_factory=list)
+
+
 class Timeline(_Strict):
     schema_version: int = 1
     fps: str  # "num/den"
@@ -197,6 +243,7 @@ class Timeline(_Strict):
     pips: list[PipEvent] = Field(default_factory=list)
     effects: list[EffectEvent] = Field(default_factory=list)
     graphics: list[GraphicEvent] = Field(default_factory=list)
+    motion: list[MotionEvent] = Field(default_factory=list, exclude_if=_empty)  # left out of the JSON when empty
     plan_ref: dict[str, str] = Field(default_factory=dict)  # file hashes of the plans compiled
 
 
@@ -208,18 +255,19 @@ def field_owners(model: type[BaseModel] = Timeline, prefix: str = "") -> dict[st
         if "owner" in extra:
             out[f"{prefix}{name}"] = extra["owner"]
         ann = f.annotation
-        for sub in (VideoClip, AudioClip, Ducking, Grade, TransitionEvent, CaptionTrack, CaptionPage, CaptionWord, TitleEvent, FlashEvent, PipEvent, EffectEvent, GraphicEvent):
+        for sub in (VideoClip, AudioClip, Ducking, Grade, TransitionEvent, CaptionTrack, CaptionPage, CaptionWord, TitleEvent, FlashEvent, PipEvent,
+                    EffectEvent, GraphicEvent, MotionEvent, MotionBox):
             if ann is sub or (getattr(ann, "__args__", None) and sub in ann.__args__):
                 out.update(field_owners(sub, f"{prefix}{name}[]."))
     return out
 
 
-REMOTION_FIELDS = ("captions", "titles", "flashes", "pips", "graphics")
+REMOTION_FIELDS = ("captions", "titles", "flashes", "pips", "graphics", "motion")
 FFMPEG_FIELDS = ("assets", "video", "audio", "transitions", "ducking", "grade", "effects")
 
 
 def part(tl: Timeline, fields: tuple[str, ...]) -> dict:
     """The slice of the timeline one renderer reads (for input hashes: a caption-only change
-    must not re-render the base)."""
+    must not re-render the base). Fields left out of the JSON when empty (motion) stay out: old hashes unchanged."""
     d = tl.model_dump(mode="json")
-    return {k: d[k] for k in ("fps", "width", "height", "duration_f", *fields)}
+    return {k: d[k] for k in ("fps", "width", "height", "duration_f", *fields) if k in d}
