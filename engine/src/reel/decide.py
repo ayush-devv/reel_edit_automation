@@ -201,6 +201,15 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "Emoji: one standard emoji (country flags and keycaps are not available).",
              "  Rules (pro motion design): sentence case, short claims without a full stop; two cards in a row never share size, entry and position; "
              "one style direction per creator — keep the same graphic styles across a reel; graphics never sit on the face or the captions.",
+             "- Motion track (`motion`, default none; kit elements on words, `band` upper | center | lower; a list built across lines is one group: "
+             "`item` = its first line, `to_item` = its last, else \"\"; fill every field, unused ones \"\" / [] / 0 / false):",
+             "  - `kinetic_stack` (`text` = 1–4 key words, built word by word from from_word — `reveal_words` [] or one word per stack word; auto-fitted "
+             "to the band; `hide_caption` true, it replaces the caption line; `color_role` colours the last word) — show a line's key idea instead of captioning it;",
+             "  - `number_tiles` (`items` = 2–5 short labels, `reveal_words` = the word where each point starts; band lower | center) — each tile pops on "
+             "its word and docks into a tracker at the top that fills through the list until to_word; one list at a time;",
+             "  - `keyword_swap` (from_word = to_word = one caption word; `face` script | serif | condensed | display; `color_role` problem | answer | neutral) "
+             "— the line's key word changes typeface; 1–4 per reel.",
+             "  One element per band at a time, nothing in the top band during the hook title or a top-band graphic; other motion kinds are not available yet.",
              "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", ""]
     if inp.brand:
         lines += ["# Brand kit (overrides your token choices)", "", json.dumps(inp.brand.model_dump(exclude_none=True), indent=1, ensure_ascii=False), ""]

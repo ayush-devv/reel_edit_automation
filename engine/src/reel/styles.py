@@ -30,6 +30,13 @@ class StyleError(ValueError):
     pass
 
 
+def _kind_names() -> set[str]:
+    """What `graphic_kinds` / `graphic_styles` may name: graphic kinds and motion-track kinds."""
+    from reel.schemas.plan import GraphicKind, MotionKind
+
+    return {x.value for x in GraphicKind} | {x.value for x in MotionKind}
+
+
 class Style(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -49,8 +56,8 @@ class Style(BaseModel):
     sfx_per_min: float | None = None  # target density (±50 %)
     music_mood: str | None = None  # music index mood, or "none" (no music bed)
     music_energy: str | None = None  # music index energy
-    graphic_kinds: list[str] | None = None  # allowed graphic kinds ([] = no graphics)
-    graphic_styles: dict[str, str] = Field(default_factory=dict)  # kind → the style it always uses
+    graphic_kinds: list[str] | None = None  # allowed graphic and motion-track kinds ([] = none)
+    graphic_styles: dict[str, str] = Field(default_factory=dict)  # kind (graphic or motion) → the style it always uses
     hook_title: str | None = None  # card | behind | none
     punch_in: str | None = None  # none | instant | ramped
     punch_in_max_scale: float | None = None  # 1.0–2.0
@@ -91,9 +98,7 @@ class Style(BaseModel):
     @field_validator("graphic_kinds")
     @classmethod
     def _kinds(cls, v: list[str] | None) -> list[str] | None:
-        from reel.schemas.plan import GraphicKind
-
-        bad = [k for k in v or [] if k not in {x.value for x in GraphicKind}]
+        bad = [k for k in v or [] if k not in _kind_names()]
         if bad:
             raise ValueError(f"unknown graphic kinds {bad}")
         return v
@@ -109,9 +114,7 @@ class Style(BaseModel):
             raise ValueError(f"hook_title must be one of {', '.join(HOOK_TITLE_STYLES)}")
         if self.punch_in is not None and self.punch_in not in PUNCH_IN_STYLES:
             raise ValueError(f"punch_in must be one of {', '.join(PUNCH_IN_STYLES)}")
-        from reel.schemas.plan import GraphicKind
-
-        bad = [k for k in self.graphic_styles if k not in {x.value for x in GraphicKind}]
+        bad = [k for k in self.graphic_styles if k not in _kind_names()]
         if bad:
             raise ValueError(f"graphic_styles: unknown kinds {bad}")
         bad = [f for f in self.locked if f not in LOCKABLE]
@@ -221,7 +224,7 @@ def from_project(ws, name: str, *, description: str = "", locked: list[str] | No
     has_music = music.get("track") not in (None, "", "none")
     sfx_cats = sorted({(idx.sfx.get(c.get("sfx")) or {}).get("category") or "other" for c in fin.get("sfx") or []})
     gstyles: dict[str, str] = {}
-    for g in fin.get("graphics") or []:
+    for g in (fin.get("graphics") or []) + (fin.get("motion") or []):
         if g.get("style"):
             gstyles.setdefault(g["kind"], g["style"])
     pis = fin.get("punch_ins") or []
@@ -233,7 +236,7 @@ def from_project(ws, name: str, *, description: str = "", locked: list[str] | No
         transitions=sorted({t["type"] for t in fin.get("transitions") or [] if t.get("type") != "cut"}),
         sfx_categories=sfx_cats, sfx_per_min=e.get("sfx_per_min"),
         music_mood=(track.get("mood") if has_music else "none") or None, music_energy=(track.get("energy") if has_music else None) or None,
-        graphic_kinds=sorted({g["kind"] for g in fin.get("graphics") or []}), graphic_styles=gstyles,
+        graphic_kinds=sorted({g["kind"] for g in (fin.get("graphics") or []) + (fin.get("motion") or [])}), graphic_styles=gstyles,
         hook_title=(ht.get("style") or "card") if (ht.get("text") or "").strip() else "none",
         punch_in="none" if not pis else ("ramped" if sum(p.get("ramp_frames", 0) > 0 for p in pis) * 2 >= len(pis) else "instant"),
         punch_in_max_scale=round(max(p["scale"] for p in pis), 2) if pis else None,
@@ -260,7 +263,7 @@ def pack_md(style: Style | None, brand=None) -> str:
               + (f"LOCKED (the engine rejects a plan that departs from them): {', '.join(f'`{f}`' for f in locked)}. " if locked else "")
               + "Other fields are strong defaults: depart only for a clear reason in your plan's reasons. "
               "It overrides the client's learned style where they differ; a brand kit still overrides it.",
-              "Meanings: `transitions` / `sfx_categories` / `graphic_kinds` = the only ones allowed ([] = none); `sfx_per_min` = SFX cues "
+              "Meanings: `transitions` / `sfx_categories` / `graphic_kinds` = the only ones allowed (graphics and motion kinds; [] = none); `sfx_per_min` = SFX cues "
               "per minute of reel; `graphic_styles` = the style each graphic kind uses; `punch_in` none | instant (ramp 0) | ramped; "
               "`max_pause_ms` / `cuts_per_min` = the pace the cut was made for (already set by the story pass).", "",
               "```json", json.dumps(data, indent=1, ensure_ascii=False), "```", ""]

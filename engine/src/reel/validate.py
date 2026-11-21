@@ -339,6 +339,7 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
                             f"Keep at most {EFFECTS_MAX}: effects lose their punch when they are everywhere.", "warning"))
 
     issues += validate_graphics(fin, items, order, uid, need_item, in_item, idx)
+    issues += validate_motion(fin, story, words, uid)
     issues += validate_layouts(fin, story)  # structure only; the two-face rule needs perception (validate_layout_faces)
     issues += number_issues(fin, story, words)
 
@@ -589,6 +590,11 @@ def number_checks(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[t
         # a counter's number is the claim; any other card may number a list the reel shows ("1 · Enjoyment")
         shown = numbers.counter_text(g.text, g.value) if g.kind.value == "counter" else numbers.strip_list_marker(g.text)
         checks.append((f"graphics[{n}].text", shown, said(g.item, g.from_word - NUMBER_WINDOW, g.to_word + NUMBER_WINDOW)))
+    for n, m in enumerate(fin.motion):  # motion text is checked like a card's (list markers allowed); a group hears all its lines
+        if m.item not in items or (m.to_item and m.to_item not in items):
+            continue
+        for suffix, text in motion_texts(m):
+            checks.append((f"motion[{n}].{suffix}", numbers.strip_list_marker(text), motion_said(m, story, words, NUMBER_WINDOW)))
     out = []
     for path, shown, spoken in checks:
         status, detail = numbers.compare(shown, spoken)
@@ -714,6 +720,217 @@ def _top_band_clashes(fin, items, order) -> list[Issue]:
     return issues
 
 
+# ------------------------------------------------------------------ motion track (finish.motion; reel.motion)
+
+
+def _out_us(story: StoryPlan, words: WordTable) -> dict[str, tuple[int, int]]:
+    """Per item: (approximate output start µs, its first word's source start µs), from the kept word ranges (before
+    pause tightening): enough to tell which elements share the screen."""
+    by = words.by_index()
+    out, t = {}, 0
+    for it in story.items:
+        a, b = by.get(it.word_start), by.get(it.word_end)
+        if a is None or b is None:
+            continue
+        out[it.id] = (t, a.start_us)
+        t += max(0, b.end_us - a.start_us)
+    return out
+
+
+def motion_said(m, story: StoryPlan, words: WordTable, window: int) -> str:
+    """The words said over a motion element's span (a group: across its items), `window` words either side."""
+    from reel.compile import group_items
+
+    by = words.by_index()
+    items = {it.id: it for it in story.items}
+    ids = group_items(story, m.item, m.to_item)
+    out = []
+    for k, iid in enumerate(ids):
+        it = items[iid]
+        lo = m.from_word - window if k == 0 else it.word_start
+        hi = m.to_word + window if k == len(ids) - 1 else it.word_end
+        out += [by[i].text for i in range(max(it.word_start, lo), min(it.word_end, hi) + 1) if i in by]
+    return " ".join(out)
+
+
+def motion_texts(m) -> list[tuple[str, str]]:
+    """(path suffix, on-screen text) a motion element shows."""
+    if m.kind.value == "number_tiles":
+        return [(f"items[{k}]", s) for k, s in enumerate(m.items)]
+    return [("text", m.text)] if m.text.strip() else []
+
+
+def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=None) -> list[Issue]:
+    """The motion track (docs/product/motion-track-spec.md §4): ids; items and words inside items; a group's `to_item`
+    after its `item`; reveal words inside the span and in order; per-kind limits (stack ≤ 4 words, tiles ≤ 5, one tracker
+    at a time, ≤ 1 orbit_ring / burst per 10 s); no two elements in one band at once (nor with a top-band graphic); none
+    in the hook title's band during the opening line; only kinds the renderer draws."""
+    from reel import motion as mo
+    from reel.compile import GRAPHIC_MIN_US, GRAPHIC_MIN_US_BY_KIND, TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, group_items
+
+    issues: list[Issue] = []
+    items = {it.id: it for it in story.items}
+    order = [it.id for it in story.items]
+    by = words.by_index()
+    pos = _out_us(story, words)
+    unconfirmed = {norm(w.original_text or w.text) for w in words.words if w.vocab_suspect}
+
+    def t_us(item_id: str, w: int, end: bool = False) -> int:
+        start, src0 = pos.get(item_id, (0, 0))
+        word = by.get(w)
+        return start + (((word.end_us if end else word.start_us) - src0) if word else 0)
+
+    spans: list[tuple[int, object, int, int, set[str]]] = []  # (n, element, start µs, end µs, bands it occupies)
+    for n, m in enumerate(fin.motion):
+        path, kind = f"motion[{n}]", m.kind.value
+        if uid is not None:
+            uid(f"{path}.id", m.id)
+        if kind not in mo.DRAWN:
+            issues.append(Issue("motion_not_drawn", f"{path}.kind", f"{kind} is not drawn in this build.",
+                                f"Remove it, or use one of {sorted(mo.DRAWN)}."))
+        if m.style not in mo.STYLES.get(kind, {""}):
+            issues.append(Issue("bad_style", f"{path}.style", f"Style '{m.style}' is not valid for {kind}.",
+                                f"Use one of {sorted(mo.STYLES.get(kind, {''}))}."))
+        if m.band.value == "behind_head":
+            issues.append(Issue("motion_band_unavailable", f"{path}.band", "behind_head is the hook title's single matte window in this build.",
+                                "Use band upper, center or lower."))
+        if m.item not in items:
+            issues.append(Issue("unknown_item", f"{path}.item", f"Story item '{m.item}' does not exist.", f"Use one of {order}."))
+            continue
+        last = m.item
+        if m.to_item:
+            if m.to_item not in items:
+                issues.append(Issue("unknown_item", f"{path}.to_item", f"Story item '{m.to_item}' does not exist.", f"Use one of {order}, or \"\" for one item."))
+                continue
+            if order.index(m.to_item) <= order.index(m.item):
+                issues.append(Issue("motion_to_item_order", f"{path}.to_item", f"to_item {m.to_item} does not come after item {m.item}.",
+                                    "A group names its first line in `item` and a later line in `to_item`; use \"\" for one line."))
+                continue
+            last = m.to_item
+        ok = True
+        for fld, iid, w in (("from_word", m.item, m.from_word), ("to_word", last, m.to_word)):
+            it = items[iid]
+            if not it.word_start <= w <= it.word_end:
+                issues.append(Issue("word_outside_item", f"{path}.{fld}", f"Word {w} is outside item {iid} ({it.word_start}–{it.word_end}).",
+                                    f"Pick a word between {it.word_start} and {it.word_end}."))
+                ok = False
+        if not ok:
+            continue
+        if last == m.item and m.from_word > m.to_word:
+            issues.append(Issue("reversed_range", path, "from_word is after to_word.", "Swap them."))
+            continue
+        ids = group_items(story, m.item, m.to_item)
+        seq = [i for iid in ids for i in range(items[iid].word_start, items[iid].word_end + 1)]  # the span's words in output order
+        span = seq[seq.index(m.from_word):seq.index(m.to_word) + 1]
+        at = {w: k for k, w in enumerate(span)}
+        bad_reveal = [w for w in m.reveal_words if w not in at]
+        if bad_reveal:
+            issues.append(Issue("reveal_outside_span", f"{path}.reveal_words", f"Reveal word(s) {bad_reveal} are not between from_word and to_word.",
+                                "Use words inside the element's span."))
+        elif any(at[a] >= at[b] for a, b in zip(m.reveal_words, m.reveal_words[1:])):
+            issues.append(Issue("reveal_order", f"{path}.reveal_words", "Reveal words are not in spoken order.", "List them in the order they are said."))
+        n_words = len(mo.stack_words(m.text))
+        if kind == "kinetic_stack":
+            if not 1 <= n_words <= mo.STACK_MAX_WORDS:
+                issues.append(Issue("motion_text", f"{path}.text", f"kinetic_stack shows {n_words} words.",
+                                    f"Write 1–{mo.STACK_MAX_WORDS} words: the line's key words, not the whole caption."))
+            elif m.reveal_words and len(m.reveal_words) != n_words:
+                issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(m.reveal_words)} reveal words for {n_words} stack words.",
+                                    "Give one reveal word per stack word, or [] for an even build."))
+            if not m.hide_caption:
+                issues.append(Issue("motion_caption_repeat", f"{path}.hide_caption", "The captions repeat the stacked words under it.",
+                                    "Set hide_caption true: the stack replaces the caption line.", "warning"))
+        if kind == "number_tiles":
+            if not 2 <= len(m.items) <= mo.TILES_MAX:
+                issues.append(Issue("motion_items", f"{path}.items", f"number_tiles has {len(m.items)} items.", f"Use 2–{mo.TILES_MAX} short labels."))
+            for k, s in enumerate(m.items):
+                if not s.strip() or len(s.strip()) > mo.TILE_MAX_CHARS:
+                    issues.append(Issue("motion_item_text", f"{path}.items[{k}]", f"Tile label '{s}' is empty or longer than {mo.TILE_MAX_CHARS} characters.",
+                                        "One or two words per tile."))
+            if len(m.reveal_words) != len(m.items):
+                issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(m.reveal_words)} reveal words for {len(m.items)} tiles.",
+                                    "Give one reveal word per item: the word where that point starts."))
+            if m.band.value == "upper":
+                issues.append(Issue("motion_band", f"{path}.band", "number_tiles docks into a tracker in the upper band; its tiles can't start there.",
+                                    "Use band lower or center."))
+        if kind == "keyword_swap":
+            if m.to_word != m.from_word or m.to_item:
+                issues.append(Issue("keyword_swap_one_word", path, "keyword_swap changes one caption word.", "Set to_word = from_word and to_item \"\"."))
+            if m.face not in mo.FACES:
+                issues.append(Issue("bad_face", f"{path}.face", f"Face '{m.face}' is not available.", f"Use one of {sorted(mo.FACES)}."))
+            if m.color_role not in mo.COLOR_ROLES:
+                issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)}."))
+            if m.hide_caption:
+                issues.append(Issue("keyword_swap_hides", f"{path}.hide_caption", "keyword_swap styles a caption word; it can't hide the captions.",
+                                    "Set hide_caption false."))
+            w = by.get(m.from_word)
+            if w is not None and w.filler:
+                issues.append(Issue("keyword_swap_not_captioned", f"{path}.from_word", f"Word {m.from_word} ('{w.text}') is a filler: captions skip it.",
+                                    "Swap a word that is captioned.", "warning"))
+            continue  # a caption word: no band, no box
+        if m.color_role and m.color_role not in mo.COLOR_ROLES:
+            issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)} or \"\"."))
+        if kind == "icon_pop":
+            if not m.icon.strip():
+                issues.append(Issue("motion_needs_icon", f"{path}.icon", "icon_pop needs an icon.", "Use an iconify id like lucide:clock, or one emoji."))
+            if n_words > mo.ICON_LABEL_MAX_WORDS:
+                issues.append(Issue("motion_text", f"{path}.text", f"icon_pop label has {n_words} words.", f"Use ≤ {mo.ICON_LABEL_MAX_WORDS} words."))
+        if kind == "mark" and m.mark not in mo.MARKS:
+            issues.append(Issue("bad_mark", f"{path}.mark", f"Mark '{m.mark}' is not available.", f"Use one of {sorted(mo.MARKS)}."))
+        if kind == "burst" and not 3 <= m.count <= 24:
+            issues.append(Issue("out_of_range", f"{path}.count", f"burst count {m.count} is outside 3–24.", "Use 6–12 particles."))
+        for suffix, text in motion_texts(m):
+            if any(norm(tok) in unconfirmed for tok in text.split()):
+                issues.append(Issue("motion_unconfirmed_name", f"{path}.{suffix}", "The text uses a name the ASR could not confirm.",
+                                    "Use the confirmed spelling from the brief, or leave the name out."))
+        start = t_us(m.item, m.from_word)
+        end = max(start + mo.MIN_US.get(kind, 1_000_000), t_us(last, m.to_word, end=True))
+        spans.append((n, m, start, end, {m.band.value} | ({"upper"} if kind == "number_tiles" else set())))
+
+    def overlap(a0: int, a1: int, b0: int, b1: int) -> bool:
+        return a0 < b1 and b0 < a1
+
+    for k, (n1, a, a0, a1, ba) in enumerate(spans):
+        for n2, b, b0, b1, bb in spans[k + 1:]:
+            if not overlap(a0, a1, b0, b1):
+                continue
+            if a.kind.value == b.kind.value == "number_tiles":
+                issues.append(Issue("motion_tracker_overlap", f"motion[{n2}]", f"Two lists (motion[{n1}] and motion[{n2}]) are on screen at once.",
+                                    "One tracker at a time: end the first list before the next starts."))
+            elif ba & bb:
+                issues.append(Issue("motion_band_clash", f"motion[{n2}]", f"{b.kind.value} and {a.kind.value} (motion[{n1}]) share the "
+                                    f"{'/'.join(sorted(ba & bb))} band at the same time.", "Give them different words, or another band."))
+    rings = sorted((s, n) for n, m, s, _e, _b in spans if m.kind.value in ("orbit_ring", "burst"))
+    for (s1, _n1), (s2, n2) in zip(rings, rings[1:]):
+        if s2 - s1 < mo.RING_GAP_S * 1e6:
+            issues.append(Issue("motion_too_often", f"motion[{n2}]", f"orbit_ring / burst again after {(s2 - s1) / 1e6:.1f} s.",
+                                f"Keep at most one per {mo.RING_GAP_S:.0f} s: it is the reel's big moment."))
+    # the hook title over the opening line, and top-band graphics, own the upper band while they are on screen
+    if fin.hook_title.text.strip() and order:
+        first = items[order[0]]
+        a, b = by.get(first.word_start), by.get(first.word_end)
+        dur = (b.end_us - a.start_us) if a and b else 0
+        title_end = min(max(dur, TITLE_MIN_US), TITLE_MAX_US)
+        taken = {"upper"} if fin.hook_title.style != "behind" else {"upper", "center"}
+        for n, m, s, _e, bands in spans:
+            if s < title_end and bands & taken:
+                issues.append(Issue("motion_under_title", f"motion[{n}]", f"{m.kind.value} uses the {'/'.join(sorted(bands & taken))} band while the "
+                                    "hook title is on screen.", "Start it after the opening line, use another band, or drop the hook title."))
+    for g_n, g in enumerate(fin.graphics):
+        if g.kind.value in WHOLE_REEL_GRAPHICS or not _band(g) or g.item not in items:
+            continue
+        g0 = t_us(g.item, g.from_word)
+        g1 = max(g0 + GRAPHIC_MIN_US_BY_KIND.get(g.kind.value, GRAPHIC_MIN_US), t_us(g.item, g.to_word, end=True))
+        for n, m, s, e, bands in spans:
+            if "upper" in bands and overlap(s, e, g0, g1):
+                issues.append(Issue("motion_graphic_clash", f"motion[{n}]", f"{m.kind.value} and {g.kind.value} (graphics[{g_n}]) share the top band "
+                                    "at the same time.", "Give them different words, or move one to another band."))
+    if len(spans) > mo.MOTION_MAX:
+        issues.append(Issue("too_much_motion", "motion", f"{len(spans)} motion elements in one reel.",
+                            f"Keep at most {mo.MOTION_MAX}: leave plain beats between them.", "warning"))
+    return issues
+
+
 # ------------------------------------------------------------------ house style (reel.styles)
 
 
@@ -796,6 +1013,14 @@ def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = 
                 "Remove it or use an allowed kind.")
         elif k in style.graphic_styles and (g.style or "") != style.graphic_styles[k]:
             bad("graphic_styles", f"graphics[{n}].style", f"{k} style is {g.style!r}, the style uses {style.graphic_styles[k]!r}.",
+                f"Set style to {style.graphic_styles[k]!r}.")
+    for n, m in enumerate(fin.motion):  # the allow-list covers motion kinds too
+        k = m.kind.value
+        if style.graphic_kinds is not None and k not in style.graphic_kinds:
+            bad("graphic_kinds", f"motion[{n}].kind", f"{k} is not one of the style's graphic or motion kinds ({', '.join(style.graphic_kinds) or 'none'}).",
+                "Remove it or use an allowed kind.")
+        elif k in style.graphic_styles and (m.style or "") != style.graphic_styles[k]:
+            bad("graphic_styles", f"motion[{n}].style", f"{k} style is {m.style!r}, the style uses {style.graphic_styles[k]!r}.",
                 f"Set style to {style.graphic_styles[k]!r}.")
     titled = bool(fin.hook_title.text.strip())
     if style.hook_title == "none" and titled:
