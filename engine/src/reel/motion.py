@@ -139,9 +139,6 @@ def keep_out(events: list, spans: list[dict], width: int, height: int, safe: dic
         plans[ev.id] = pl
     taken: list[tuple[int, int, tuple]] = []  # (start_f, end_f, rect) of every box already placed
 
-    def clash(a: int, b: int, r: tuple) -> bool:
-        return any(a < tb and ta < b and r[1] < tr[3] and tr[1] < r[3] for ta, tb, tr in taken)
-
     def windows(ev) -> list[tuple[int, int]]:  # when the main box is really painted: a tile from its pop to its dock
         if ev.kind == "number_tiles" and ev.reveal_f and len(ev.dock_f) == len(ev.reveal_f):
             fly = (ev.boxes[2].end_f - ev.boxes[2].start_f) if len(ev.boxes) > 2 else 12
@@ -161,11 +158,11 @@ def keep_out(events: list, spans: list[dict], width: int, height: int, safe: dic
             continue
         to = MOVE_TO.get(ev.band)
         main = ev.boxes[0]
-        if to:
-            r = free_strip(band_rect(to, width, height, safe), pl["heads"])
-            if pl["tracker"] is not None and r[3] > pl["tracker"][1] and r[1] < pl["tracker"][3]:
-                r = (r[0], r[1], r[2], pl["tracker"][1])
-            if tall(r) >= min(MIN_H_PX.get(ev.kind, 150), tall(pl["main"]) + 1) and not any(clash(a, b, r) for a, b in windows(ev)):
+        if to:  # the target band's tallest strip clear of the head and of whatever is painted there meanwhile
+            busy = [tr for ta, tb, tr in taken if any(ta < b and a < tb for a, b in windows(ev))]
+            busy += [pl["tracker"]] if pl["tracker"] is not None else []
+            r = free_strip(band_rect(to, width, height, safe), pl["heads"] + busy)
+            if tall(r) >= max(MIN_STRIP_PX, min(MIN_H_PX.get(ev.kind, 150), tall(pl["main"]) + 1)):
                 notes.append(f"{ev.id}: {ev.band} band on the speaker's head → {to}")
                 pl["main"], pl["band"] = r, to
                 taken += [(a, b, r) for a, b in windows(ev)]
