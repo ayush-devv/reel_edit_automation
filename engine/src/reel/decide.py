@@ -19,6 +19,7 @@ from pydantic import BaseModel, ValidationError
 from reel import assets, claude_call, knowledge, library, project
 from reel import brief as brief_mod
 from reel.compile import ClipInfo, dry_run
+from reel.coverage_plan import coverage_pack, scene_lines
 from reel.schemas.perception import WordTable
 from reel.schemas.plan import FinishPlan, Revision, StoryPlan
 from reel.validate import (Issue, apply_story_patch, errors, perception_issues, stackable_items, story_seconds, validate_finish, validate_story,
@@ -176,7 +177,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "- Holds (`holds`): freeze an item's last frame for 6–45 frames — lets a punchline land, or ends the reel on a clean frame (sound stops under it; music carries on).",
              "- Beat pulse (`beat_pulse` 0.02–0.06, needs music): a short zoom pulse on every downbeat — energetic/music-led reels only; 0 for calm or talky ones. "
              "The engine already starts the music so the most cuts land on beats.",
-             "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none.",
+             "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none; `gain_db` −30…−6, "
+             "`duck_db` 6…24 (extra dB under speech, a positive number).",
+             "- SFX anchors: `word` is the anchor word's index, and −1 when the anchor is `cut_after_item`.",
              "- Transitions: hard cut (default, nothing to add); `flash`, `zoom`, `whip`, `blur`, `dip_to_black`, `dip_to_white` (bright reset), `glitch` (RGB split + noise; tech/energy) — 2–15 frames, centred on the cut. Use rarely, on a real beat change.",
              *fx_mod.context_lines(getattr(inp.style, "fx_max", None)),  # P2: offered only when the house style allows them
              "- Hook title: a short on-screen title over the opening line (≤ 7 words, ≤ 42 chars), or \"\" for none; style `card` or `behind` (behind the speaker's head — needs a clearly visible person).",
@@ -231,7 +234,8 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "  Limits: one element per band at a time; nothing in the top band during the hook title or a top-band graphic; at most one designed accent "
              "(ring, trail or burst) per 10 s; at most 12 elements per reel, with plain beats between them. Sound comes with the motion: the engine adds a "
              "cue for each move from the style's sound palette (a note per tile, rising; a scratch per mark; a whoosh per dock), so don't add SFX for them.",
-             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", "",
+             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.",
+             *scene_lines(inp.style), "",
              brief_mod.inputs_line(project_brief(inp)), ""]
     if inp.brand:
         lines += ["# Brand kit (overrides your token choices)", "", json.dumps(inp.brand.model_dump(exclude_none=True), indent=1, ensure_ascii=False), ""]
@@ -311,6 +315,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     house = styles.pack_md(inp.style, inp.brand)  # after client memory: the chosen style wins over the learned one
     if house:
         lines += [house]
+    cover = coverage_pack(inp, story)  # coverage-first: the picture decision per line (styles with coverage targets only)
+    if cover:
+        lines += [cover]
     fixed = {k for k in ("caption_family", "look") if getattr(inp.style, k, None) and k in getattr(inp.style, "locked", [])}
     fixed |= {k for k in ("caption_family", "look") if inp.brand and getattr(inp.brand, k)}
     style = batch_style(inp.ws)
@@ -375,7 +382,7 @@ def _log_validation(ws: Workspace, label: str, attempts: list[dict], cost: float
 
 
 def decide(caller: Caller, ws: Workspace, *, label: str, prompt: str, model: type[BaseModel], persona: Path, effort: str,
-           check: Callable[[BaseModel], list[Issue]], resume: str | None = None) -> Decision:
+           check: Callable[[BaseModel], list[Issue]], resume: str | None = None, soft_last: set[str] | None = None) -> Decision:
     sch = schema(model)
     log_file = ws.path("log", "runs.jsonl")
     res = caller(prompt, sch, cwd=ws.root, persona_file=persona, effort=effort, resume=resume, log_file=log_file, label=label)
@@ -389,6 +396,11 @@ def decide(caller: Caller, ws: Workspace, *, label: str, prompt: str, model: typ
         if plan is not None and not errors(issues):
             _log_validation(ws, label, attempts, cost)
             return Decision(plan, res.session_id, calls, round(cost, 4), issues)
+        if attempt == MAX_RETRIES and plan is not None and soft_last and all(i.code in soft_last for i in errors(issues)):
+            kept = [Issue(i.code, i.path, i.message, i.fix, "warning") if i.severity == "error" else i for i in issues]
+            attempts[-1]["softened"] = sorted(i.code for i in errors(issues))
+            _log_validation(ws, label, attempts, cost)
+            return Decision(plan, res.session_id, calls, round(cost, 4), kept)
         if attempt == MAX_RETRIES:
             atomic_write_json(ws.path("plan", f"{label}_issues.json"), {"data": res.data, "issues": [i.as_dict() for i in issues]})
             _log_validation(ws, label, attempts, cost)
@@ -457,8 +469,18 @@ def _check_finish(inp: Inputs, story: StoryPlan):
             issues += validate_motion_shots(fin, story, inp.words, inp.scenes)
         if fin.jl_cuts and not errors(issues):
             issues += jl_issues(inp, story, fin)
+        if not errors(issues):  # coverage-first: the compiled picture against the style's targets (styles with targets only)
+            from reel.coverage_plan import coverage_issues
+
+            issues += coverage_issues(inp, story, fin)
         return issues
     return check
+
+
+# The compiled picture's coverage misses are measured, not structural: when they are the only errors left after the last
+# fix round, the plan is kept (the misses become warnings, and the `coverage` QA gate reports them) instead of failing the
+# paid run. Every other error still fails it.
+SOFT_LAST = {"coverage_talking_head", "coverage_speaker_share", "coverage_cuts", "coverage_lines"}
 
 
 def jl_issues(inp: Inputs, story: StoryPlan, fin: FinishPlan) -> list[Issue]:
@@ -509,7 +531,7 @@ def finish_pass(inp: Inputs, caller: Caller = claude_call.call) -> dict:
     # a re-run finish pass (after a story-line edit, a retry) keeps the owner's hand settings too, not only revisions
     prompt = FINISH_PROMPT + adjustments.prompt_lines(adjustments.active(ws, None))
     d = decide(caller, ws, label="finish", prompt=prompt, model=FinishPlan, persona=FINISH_PERSONA, effort=FINISH_EFFORT,
-               check=_check_finish(inp, story))
+               check=_check_finish(inp, story), soft_last=SOFT_LAST)
     fin: FinishPlan = d.plan
     atomic_write_json(ws.path("plan", "finish.json"), fin.model_dump(mode="json"))
     _save_session(ws, "finish", d.session_id)

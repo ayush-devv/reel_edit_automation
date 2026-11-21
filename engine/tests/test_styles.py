@@ -209,6 +209,11 @@ def test_list_tips_style_loads_and_its_rules_and_examples_reach_the_finish_conte
         line = next(ln for ln in ctx.splitlines() if ln.strip().startswith(f"- `{kind}`"))
         assert "—" in line, kind
     assert "one designed accent" in ctx and "don't add SFX for them" in ctx
+    # coverage-first: the picture decision per line, every scene kind's line, the reference said → shown examples
+    assert "# Coverage: show each line (house style `list-tips`" in ctx and "speaker on screen ≤ 40%" in ctx and "never more than 3.5 s" in ctx
+    for kind in ("type_scene", "list_scene", "icon_scene", "stat_scene", "quote_scene"):
+        assert any(ln.strip().startswith(f"- `{kind}`") for ln in ctx.splitlines()), kind
+    assert "cyberrshavkat:" in ctx and "marcel_grauu:" in ctx and "- **Coverage** (`coverage`)" in ctx
 
 
 def test_finish_pass_resumes_until_the_locked_style_is_followed(tmp_path):

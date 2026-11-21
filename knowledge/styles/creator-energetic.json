@@ -6,8 +6,13 @@
  "graphic_kinds": ["keyword_card", "text_card", "counter", "callout", "lottie", "lower_third", "cta_card"],
  "punch_in": "instant",
  "punch_in_max_scale": 1.25,
+ "max_speaker_share": 0.45,
+ "max_talking_head_s": 4.5,
+ "min_cuts_per_min": 22,
+ "creative_review": true,
  "editor_rules": [
   "Make a beat map before choosing anything: walk the read-back item by item and give each beat (hook, setup, point, turn, payoff) its treatment.",
+  "Coverage first (the fardinpathan / marcel_grauu rhythm: the speaker 18–27 % of the time): decide the picture for every line in the coverage list. The speaker carries the hook, the turn's emotional beat and the payoff, never more than 4.5 s at a time; every other line cuts away to what it says: a b-roll whose description shows the line, else a designed scene (type_scene for a claim, stat_scene for a spoken number, icon_scene for things, list_scene for points, quote_scene for advice). Cards and graphics go on the speaker's lines only; nothing draws over a scene.",
   "Hook (first item): the hook title, plus one kinetic hit on the hook's key word (a keyword_card, or an exposure_pulse or shake on the punchline word) with an SFX on it; cut to b-roll on the key word if a clip in the menu shows the hook's idea.",
   "A setup that announces a list or a number ('three things', 'two reasons'): show the structure with a keyword_card or text_card naming the list.",
   "Each point or list item opens with a new image: a numbered keyword_card in one consistent style ('1 · Enjoyment', '2 · Satisfaction'), and/or a full-frame b-roll of 1.2–2.5 s on its key noun when a clip in the menu shows that idea. Never the same treatment twice in a row in the same position.",

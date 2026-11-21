@@ -264,6 +264,37 @@ class MotionEvent(_Strict):
     marks: list[StackMark] = owned("remotion", default_factory=list, exclude_if=_empty)  # kinetic_stack: marks on its words
 
 
+class SceneWord(_Strict):
+    """A spoken word inside a designed scene: its frames relative to the scene's first frame."""
+
+    text: str = owned("ffmpeg")
+    f: int = owned("ffmpeg")  # said from this frame …
+    end_f: int = owned("ffmpeg")  # … to this one
+    key: bool = owned("ffmpeg", default=False)  # one of the scene's key words (drawn huge / marked)
+
+
+class SceneEvent(_Strict):
+    """A full-screen designed scene (FinishPlan.scenes, coverage-first): an opaque picture clip rendered by the scene kit
+    (renderer/src/scenes) from these fields, cached by their hash as `asset`'s file, and laid on the picture track as the
+    video clip `sc_<id>` over [start_f, end_f). Owned by ffmpeg: it is part of the BASE picture (the voice carries on)."""
+
+    id: str
+    kind: str = owned("ffmpeg")
+    start_f: int = owned("ffmpeg")
+    end_f: int = owned("ffmpeg")
+    asset: str = owned("ffmpeg")  # the timeline asset holding its rendered file
+    text: str = owned("ffmpeg", default="")
+    items: list[str] = owned("ffmpeg", default_factory=list)
+    reveal_f: list[int] = owned("ffmpeg", default_factory=list)  # relative to start_f
+    value: float = owned("ffmpeg", default=0.0)
+    count_f: int = owned("ffmpeg", default=0)  # stat_scene: where the count lands (relative), the word that says the number
+    style: str = owned("ffmpeg", default="dark")
+    color: str = owned("ffmpeg", default="")  # the key words' colour
+    accent: str = owned("ffmpeg", default="#FFD400")
+    words: list[SceneWord] = owned("ffmpeg", default_factory=list)
+    index: int = owned("ffmpeg", default=0)  # its place among the reel's scenes (layout variety: alternating sides, drift)
+
+
 class Timeline(_Strict):
     schema_version: int = 1
     fps: str  # "num/den"
@@ -285,6 +316,9 @@ class Timeline(_Strict):
     motion: list[MotionEvent] = Field(default_factory=list, exclude_if=_empty)  # left out of the JSON when empty
     backdrops: list[BackdropEvent] = Field(default_factory=list, exclude_if=_empty)  # P2; left out when empty
     cutouts: list[CutoutEvent] = Field(default_factory=list, exclude_if=_empty)  # P2; left out when empty
+    # coverage-first: designed full-screen scenes on the picture track (reel.scene_kit); left out when empty. Not called
+    # `scenes`: that name is the perception scene-cut dict everywhere in the renderers
+    designed: list[SceneEvent] = Field(default_factory=list, exclude_if=_empty)
     plan_ref: dict[str, str] = Field(default_factory=dict)  # file hashes of the plans compiled
 
 
@@ -297,14 +331,14 @@ def field_owners(model: type[BaseModel] = Timeline, prefix: str = "") -> dict[st
             out[f"{prefix}{name}"] = extra["owner"]
         ann = f.annotation
         for sub in (VideoClip, AudioClip, Ducking, Grade, TransitionEvent, CaptionTrack, CaptionPage, CaptionWord, TitleEvent, FlashEvent, PipEvent,
-                    EffectEvent, GraphicEvent, MotionEvent, MotionBox, StackMark, BackdropEvent, CutoutEvent):
+                    EffectEvent, GraphicEvent, MotionEvent, MotionBox, StackMark, BackdropEvent, CutoutEvent, SceneEvent, SceneWord):
             if ann is sub or (getattr(ann, "__args__", None) and sub in ann.__args__):
                 out.update(field_owners(sub, f"{prefix}{name}[]."))
     return out
 
 
 REMOTION_FIELDS = ("captions", "titles", "flashes", "pips", "graphics", "motion")
-FFMPEG_FIELDS = ("assets", "video", "audio", "transitions", "ducking", "grade", "effects", "backdrops", "cutouts")
+FFMPEG_FIELDS = ("assets", "video", "audio", "transitions", "ducking", "grade", "effects", "backdrops", "cutouts", "designed")
 
 
 def part(tl: Timeline, fields: tuple[str, ...]) -> dict:

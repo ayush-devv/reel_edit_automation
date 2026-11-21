@@ -52,7 +52,7 @@ def unsupported(tl: Timeline) -> list[str]:
     """Timeline features this renderer cannot draw yet (each names the step that adds it)."""
     out = []
     for c in tl.video:
-        if not c.id.startswith(("v_", "br_")):
+        if not c.id.startswith(("v_", "br_", "sc_")):  # sc_ = a designed scene (reel.scene_kit), laid over the cut like full b-roll
             out.append(f"video clip {c.id}: unknown clip kind")
         elif not (0.25 <= c.speed <= 4.0):
             out.append(f"video clip {c.id}: speed {c.speed} outside 0.25–4×")
@@ -550,6 +550,20 @@ def voice_track(segments: list[tuple[int, int, str]], total: int, out: str) -> l
     return stmts
 
 
+def cutaway_overlay(main: str, clip: str, out: str, at_f: int, dur_f: int, *, exact: bool) -> str:
+    """A full-frame cutaway (b-roll, designed scene) over the cut, its frames already shifted to its slot.
+
+    The legacy form (`exact=False`) ends the cutaway on its last frame's timestamp (eof_action=pass). Over the concatenated
+    base (time base 1/30000 against the clip's 1/90000) the overlay sees the clip's end one frame early: its LAST frame
+    showed the speaker (coverage trial, reel 1: a one-frame flash at the end of every scene and of the b-roll; reproduced
+    in test_coverage_first). The exact form holds the clip's last frame and switches the overlay by output frame number,
+    so it covers exactly [at_f, at_f + dur_f). Reels with designed scenes use it; others keep the legacy graph byte for
+    byte (the pinned legacy renders)."""
+    if not exact:
+        return f"[{main}][{clip}]overlay=0:0:eof_action=pass:repeatlast=0[{out}]"
+    return f"[{main}][{clip}]overlay=0:0:eof_action=repeat:enable='between(n\\,{at_f}\\,{at_f + dur_f - 1})'[{out}]"
+
+
 def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = None, crf: int = CRF,
                   room_tone: dict[str, tuple[int, int, float]] | None = None, finish_audio: bool = True,
                   luts: dict[str, Path] | None = None, stems_dir: Path | None = None, scenes: dict | None = None,
@@ -607,7 +621,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         args += ["-i", str(enhanced_voice[asset][0])]
     voice_src = {c.asset: voice_input.get(c.asset, audio_input[c.asset]) for c in base}
 
-    brolls = sorted((c for c in tl.video if c.id.startswith("br_")), key=lambda c: c.at_f)
+    brolls = sorted((c for c in tl.video if c.id.startswith(("br_", "sc_"))), key=lambda c: c.at_f)  # full b-roll and designed scenes
     broll_input: dict[str, int] = {}
     for c in brolls:
         uri = Path(tl.assets[c.asset].uri)
@@ -695,14 +709,14 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
             rt_in.append(f"[rt{k}]")
     graph.append("".join(concat_in) + f"concat=n={len(base)}:v=1:a=0[vcat]")
     graph += voice_track(voice_segs, total_samples, "vraw")
-    # full-frame b-roll: time-shifted to its slot and laid over the cut (the voice underneath is untouched)
+    # full-frame b-roll and designed scenes: time-shifted to their slot and laid over the cut (the voice underneath is untouched)
     cur = "vcat"
     for j, c in enumerate([] if audio_only else brolls):
         w, h = sizes[c.asset]
         nxt = f"vb{j}"
         graph.append(f"[{broll_input[c.id]}:v]trim=end_frame={c.dur_f},setpts=PTS-STARTPTS+{c.at_f}*{fps.denominator}/{fps.numerator}/TB,"
                      f"{_geometry(c, w, h, tl.width, tl.height, fps, (0.5, 0.5), (luts or {}).get(c.asset))},setsar=1[brv{j}]")
-        graph.append(f"[{cur}][brv{j}]overlay=0:0:eof_action=pass:repeatlast=0[{nxt}]")
+        graph.append(cutaway_overlay(cur, f"brv{j}", nxt, c.at_f, c.dur_f, exact=bool(tl.designed)))
         cur = nxt
     if not audio_only and (tl.backdrops or any(t.type.value == "light_leak" for t in tl.transitions)):
         graph += fxgraph.reel_windows(tl, cur, "vfxw", fps)  # P2: backdrops under cards, light leaks across cuts

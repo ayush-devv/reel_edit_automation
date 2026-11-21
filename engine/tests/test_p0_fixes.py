@@ -203,6 +203,17 @@ def test_a_list_point_on_a_reaction_cutaway_is_refused_with_the_next_word_named(
     assert validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, None) == []
 
 
+def test_the_finish_context_states_the_ranges_every_trial_reel_first_got_wrong():
+    """All 3 trial reels lost a fix round to music.duck_db out of range, 2 to an SFX anchor word: the context says them."""
+    import inspect
+
+    from reel import decide, validate
+
+    src, rules = inspect.getsource(decide.finish_pack), inspect.getsource(validate)
+    assert '"music.duck_db", m.duck_db, 6, 24' in rules and "`duck_db` 6…24" in src
+    assert '"music.gain_db", m.gain_db, -30, -6' in rules and "`gain_db` −30…−6" in src
+    assert "−1 when the anchor is `cut_after_item`" in src
+
 
 # ------------------------------------------------------------------ probing without decoding (the trial's slow stages)
 

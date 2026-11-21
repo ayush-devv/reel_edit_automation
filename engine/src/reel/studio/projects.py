@@ -718,6 +718,8 @@ def timeline_view(ws: Path) -> dict | None:
             add(x["id"], x.get("reason"))
             if kind == "broll":
                 add(f"br_{x['id']}", x.get("reason"))  # full-frame b-roll is a video clip
+    for x in fin.get("scenes", []):  # coverage-first: a designed scene is a picture clip sc_<id>
+        add(f"sc_{x['id']}", x.get("reason"))
 
     grade, cap, music = fin.get("grade") or {}, fin.get("captions") or {}, fin.get("music") or {}
     tgrade = tl.get("grade") or {}

@@ -90,8 +90,14 @@ def reorder(story: StoryPlan, fin: FinishPlan, order: list[str]) -> tuple[StoryP
     motion = [m for m in fin.motion if (span := group_items(story, m.item, m.to_item)) and span == group_items(new_story, m.item, m.to_item)]
     if len(motion) != len(fin.motion):
         counts["motion"] = len(fin.motion) - len(motion)
+    # coverage-first: a scene keeps its lines like a motion group; the coverage list follows the new order (dropped lines out)
+    scenes = [s for s in fin.scenes if (span := group_items(story, s.item, s.to_item)) and span == group_items(new_story, s.item, s.to_item)]
+    if len(scenes) != len(fin.scenes):
+        counts["scenes"] = len(fin.scenes) - len(scenes)
+    by_item = {c.item: c for c in fin.coverage}
+    coverage = [by_item[i.id] for i in items if i.id in by_item] if fin.coverage else []
     new_fin = fin.model_copy(update={
-        "jl_cuts": jl, "motion": motion,
+        "jl_cuts": jl, "motion": motion, "scenes": scenes, "coverage": coverage,
         "punch_ins": keep_bound("punch_ins", fin.punch_ins), "speeds": keep_bound("speeds", fin.speeds),
         "holds": keep_bound("holds", fin.holds), "sfx": keep_bound("sfx", fin.sfx), "broll": keep_bound("broll", fin.broll),
         "effects": keep_bound("effects", fin.effects), "graphics": graphics, "transitions": transitions,
@@ -182,8 +188,20 @@ def cut_words(story: StoryPlan, fin: FinishPlan, item_id: str, remove: list[list
         first = part_of(m.from_word) if m.item == item_id else m.item
         last = part_of(m.to_word) if (m.to_item or m.item) == item_id else m.to_item
         motion.append(m.model_copy(update={"item": first, "to_item": "" if last == first else last}))
+    scenes = []  # coverage-first: the same rule as motion (a scene may now span two parts)
+    for s in fin.scenes:
+        if item_id not in group_items(story, s.item, s.to_item):
+            scenes.append(s)
+            continue
+        if any(w in gone for w in (s.from_word, s.to_word, *s.reveal_words)):
+            counts["scenes"] = counts.get("scenes", 0) + 1
+            continue
+        first = part_of(s.from_word) if s.item == item_id else s.item
+        last = part_of(s.to_word) if (s.to_item or s.item) == item_id else s.to_item
+        scenes.append(s.model_copy(update={"item": first, "to_item": "" if last == first else last}))
+    coverage = [x for c in fin.coverage for x in ([c.model_copy(update={"item": pid}) for pid in ids] if c.item == item_id else [c])]
     new_fin = fin.model_copy(update={
-        "motion": motion,
+        "motion": motion, "scenes": scenes, "coverage": coverage,
         "punch_ins": rebind("punch_ins", fin.punch_ins, "at_word"),
         "broll": rebind("broll", fin.broll, "from_word", "to_word"),
         "effects": rebind("effects", fin.effects, "from_word", "to_word"),

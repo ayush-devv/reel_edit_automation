@@ -38,14 +38,16 @@ def test_a_clean_render_has_nothing_unmeasured(tmp_path):
     assert coverage.report(tmp_path / "nope") is None
 
 
-def test_coverage_stays_out_of_the_qa_fingerprint():
-    """The QA stage hashes verdict.py, qa.py and cuts.py: none of them may import coverage, or every project's next run
-    would re-buy a Reviewer call."""
+def test_the_unchecked_report_stays_out_of_the_qa_fingerprint():
+    """The QA stage hashes verdict.py, qa.py and cuts.py: none of them may use the 4.2 report (`report` / `lines`), so a
+    change to it never re-buys a Reviewer call. (coverage-first's picture-coverage gate is part of the verdict on purpose:
+    verdict.py calls coverage.gate / targets only.)"""
     import reel
 
     src = Path(reel.__file__).parent
     for name in ("verdict.py", "qa.py", "cuts.py"):
-        assert "coverage" not in (src / name).read_text(), name
+        text = (src / name).read_text()
+        assert "coverage.report(" not in text and "coverage.lines(" not in text and "reply_tail" not in text, name
 
 
 def test_the_studio_and_the_revise_reply_carry_it(tmp_path):

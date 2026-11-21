@@ -160,6 +160,51 @@ def _cmd_share_server(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_coverage(args: argparse.Namespace) -> int:
+    """Coverage-first: speaker share, longest talking head, cuts per minute and cutaways by source, from a project's
+    timeline.json (against its style's targets), or from decoded reference reels (--refs; --write keeps the table)."""
+    from reel import config, coverage, styles
+    from reel import brief as brief_mod
+
+    if args.refs:
+        table = {}
+        for f in args.refs:
+            p = Path(f)
+            name = p.parent.name.removeprefix("reel-decode-")
+            table[name] = coverage.ref_coverage(json.loads(p.read_text()))
+            r = table[name]
+            print(f"{name:22s} speaker {r['speaker_share']:.0%} · longest talking head {r['longest_talking_head_s']:.2f} s · "
+                  f"{r['cuts_per_min']} cuts/min · {r['duration_s']:.1f} s")
+        if args.write:
+            out = config.KNOWLEDGE_DIR / "coverage_refs.json"
+            out.write_text(json.dumps({"metric": "reel.coverage.ref_coverage (V1 talking-head track = speaker frames; cuts/min = the decode's "
+                                                 "PySceneDetect count)", "references": table}, indent=1, ensure_ascii=False) + "\n")
+            print(f"wrote {out}")
+        return 0
+    if not args.project:
+        print("give a project folder, or --refs <decoded_timeline.json>...")
+        return 2
+    from reel.schemas.timeline import Timeline
+    from reel.workspace import Workspace
+
+    ws = Workspace(Path(args.project).resolve())
+    tl = Timeline.model_validate_json(ws.path("timeline", "timeline.json").read_text())
+    cov = coverage.picture_coverage(tl)
+    try:
+        style = styles.for_brief(brief_mod.load_brief(str(ws.path("brief.json"))) if ws.path("brief.json").exists() else None)
+    except Exception:  # noqa: BLE001
+        style = None
+    tg = coverage.targets(style)
+    if args.json:
+        print(json.dumps({**{k: v for k, v in cov.items() if k != "talking_head_f"}, "targets": tg, "misses": coverage.misses(cov, tg)}, indent=1))
+        return 0
+    print(coverage.summary_line(cov))
+    if tg:
+        miss = coverage.misses(cov, tg)
+        print(f"style {style.name}: " + ("misses " + "; ".join(miss) if miss else "meets its targets " + json.dumps(tg)))
+    return 0
+
+
 def _cmd_spend(args: argparse.Namespace) -> int:
     """4.1 cost guard: this month's AI spend, the cap, pending paid quotes; `approve <hash>` approves one."""
     from reel import spend
@@ -935,6 +980,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--port", type=int, default=8766)
     p.add_argument("--projects", help="projects folder (default: the Studio's)")
     p.set_defaults(func=_cmd_share_server)
+
+    p = sub.add_parser("coverage", help="coverage-first: how much of a reel shows the speaker (speaker share, longest talking head, cuts/min)")
+    p.add_argument("project", nargs="?", help="a project folder (reads timeline/timeline.json)")
+    p.add_argument("--refs", nargs="+", help="decoded reference timelines (~/Downloads/reel-decode-*/decoded_timeline.json) instead")
+    p.add_argument("--write", action="store_true", help="with --refs: write knowledge/coverage_refs.json")
+    p.add_argument("--json", action="store_true")
+    p.set_defaults(func=_cmd_coverage)
 
     p = sub.add_parser("spend", help="cost guard (4.1): this month's AI spend, the cap, pending paid quotes")
     p.add_argument("--projects", help="projects folder (default: the Studio's)")

@@ -66,3 +66,35 @@ class Review(_Strict):
     issues: list[ReviewIssue]
     strengths: list[str]
     rubric: list[RubricCheck] = []  # 3b.1: one answer per fixed criterion (older reviews have none)
+
+
+# ---- the creative critic (coverage-first): taste notes for styles with `creative_review` on. They never hold a reel and
+# never drive an automatic revision (quality-harness v2: taste is evidence for the owner and for engine changes, not a
+# self-revision trigger). Stored apart from review.json (qa/creative.json), so Review itself is unchanged for every reel.
+
+
+class CreativeAspect(str, Enum):
+    show_dont_tell = "show_dont_tell"  # is each line shown (a scene, b-roll, the right moment on the speaker), not just captioned?
+    hook_visual = "hook_visual"  # does the opening picture land within 1 s?
+    rhythm_variety = "rhythm_variety"  # visual rhythm; no three identical scenes or treatments in a row
+    design_system = "design_system"  # one consistent system: type, colour, motion language
+    motion_quality = "motion_quality"  # easing, entrances, no static frame held longer than the style allows
+    scene_fit = "scene_fit"  # does each scene fit what the line means?
+    clutter = "clutter"  # too much at once, competing focal points
+
+
+class CreativeNote(_Strict):
+    id: str
+    aspect: CreativeAspect
+    at: str  # "m:ss.ss" (or a range "m:ss.ss–m:ss.ss"), "" for the whole reel
+    note: str  # what a pro editor would say, concretely
+    evidence: str  # the contact sheet / strip and timecode it rests on
+    suggestion: str  # what would make it better (for the owner and the engine; never applied automatically)
+    good: bool  # true = this works and should be kept; false = a weakness
+
+
+class CreativeReview(Review):
+    """The Reviewer's answer when the style asks for the creative critic: the usual review plus taste notes."""
+
+    creative_summary: str  # two or three sentences: how close is this to the style's references, and the biggest gap
+    creative: list[CreativeNote]

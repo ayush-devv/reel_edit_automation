@@ -892,14 +892,149 @@ def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, edit
 
 
 def recolor_accent(tl: Timeline, old: str, new: str) -> Timeline:
-    """The accent changed after compile (caption colours adapted to the footage): motion elements and keyword-swapped
-    caption words in the answer colour follow it."""
+    """The accent changed after compile (caption colours adapted to the footage): motion elements, designed scenes and
+    keyword-swapped caption words in the answer colour follow it."""
     motion = [m.model_copy(update={"accent": new, "color": new if m.color == old else m.color}) for m in tl.motion]
     caps = tl.captions
     if caps and any(w.color == old for p in caps.pages for w in p.words):
         caps = caps.model_copy(update={"pages": [p.model_copy(update={"words": [w.model_copy(update={"color": new}) if w.color == old else w for w in p.words]})
                                                  for p in caps.pages]})
-    return tl.model_copy(update={"motion": motion, "captions": caps})
+    out = tl.model_copy(update={"motion": motion, "captions": caps})
+    if tl.designed:
+        designed = [s.model_copy(update={"accent": new, "color": new if s.color == old else s.color}) for s in tl.designed]
+        out = scene_assets(out.model_copy(update={"designed": designed}))
+    return out
+
+
+def scene_assets(tl: Timeline) -> Timeline:
+    """Each designed scene's asset file is named after the hash of its render props (reel.scene_kit): recomputed whenever
+    a scene's fields change after compile (an accent adapted to the footage), so the base never reuses a stale file."""
+    from reel import scene_kit
+
+    if not tl.designed:
+        return tl
+    fps = tb.parse_rate(tl.fps)
+    assets = dict(tl.assets)
+    for ev in tl.designed:
+        a = assets[ev.asset]
+        assets[ev.asset] = a.model_copy(update={"uri": scene_kit.uri_for(scene_kit.props(ev, float(fps), tl.width, tl.height))})
+    return tl.model_copy(update={"assets": assets})
+
+
+def camera_cuts(video: list, scene_cuts: dict[str, list[int]] | None, fps: Fraction) -> list[int]:
+    """Output frames where the source cuts to another camera inside a base shot (perception scene cuts, µs on each clip's
+    own clock, mapped through the shot's source range and speed)."""
+    out = []
+    for c in video:
+        if not c.id.startswith("v_"):
+            continue
+        for t in (scene_cuts or {}).get(c.asset, []):
+            if c.src_in_us < t < c.src_out_us:
+                f = c.at_f + tb.us_to_frame(int((t - c.src_in_us) / (c.speed or 1.0)), fps)
+                if c.at_f < f < c.at_f + c.dur_f:
+                    out.append(f)
+    return out
+
+
+def clip_to_scenes(events: list, designed: list) -> list:
+    """Overlay elements (motion, graphics) end where a designed scene begins; one that starts inside a scene is dropped
+    (the validator refuses those; this is the frame-exact backstop after minimum durations and edge snaps)."""
+    out = []
+    for e in events:
+        end = e.end_f
+        if any(ev.start_f <= e.start_f < ev.end_f for ev in designed):
+            continue
+        for ev in designed:
+            if e.start_f < ev.start_f < end:
+                end = ev.start_f
+        if end == e.end_f:
+            out.append(e)
+            continue
+        upd = {"end_f": end}
+        for k in ("reveal_f", "dock_f"):  # a beat that would land under the scene is gone (no cue for it either)
+            if getattr(e, k, None):
+                upd[k] = [f for f in getattr(e, k) if f < end]
+        if getattr(e, "boxes", None):
+            upd["boxes"] = [b.model_copy(update={"end_f": min(b.end_f, end)}) for b in e.boxes if b.start_f < end]
+        out.append(e.model_copy(update=upd))
+    return out
+
+
+def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, total: int, accent: str,
+                 base_color: str, cutaways: list[tuple[int, int]], cuts: list[int], word_fixes: dict | None, script: str
+                 ) -> list:
+    """FinishPlan.scenes → SceneEvents on output frames. Frames come from the words like the motion track's; edges then:
+    - a scene starting ≤ BROLL_SNAP_F frames after a base cut starts on it (no speaker flash before it);
+    - a speaker sliver shorter than scene_kit.GAP_MERGE_F before the next cutaway (scene or full b-roll) is covered: the
+      scene runs on to it;
+    - a scene never runs into the next cutaway.
+    Each scene carries the words said over it (relative frames), its key words marked, and its reveal frames."""
+    from reel import scene_kit
+    from reel.schemas.timeline import SceneEvent, SceneWord
+
+    items = {it.id: it for it in story.items}
+    sec = lambda us: tb.us_to_frame(us, fps, mode="ceil")  # noqa: E731
+    raw = []
+    for s in finish.scenes:
+        ids = group_items(story, s.item, s.to_item) or [s.item]
+
+        def frame(w: int, end: bool = False, ids=ids) -> int:
+            it = next((i for i in ids if items[i].word_start <= w <= items[i].word_end), ids[0])
+            return word_out_frame(by[w], it, end=end)
+
+        start = frame(s.from_word)
+        end = max(start + sec(scene_kit.MIN_US), frame(s.to_word, end=True))
+        count_f = 0
+        if s.kind.value == "stat_scene":  # the count lands as the number is said, then holds to be read
+            count_f = max(sec(500_000), frame(s.to_word) - start)
+            end = max(end, start + count_f + sec(900_000))
+        if s.kind.value in ("list_scene", "icon_scene") and s.reveal_words and s.reveal_words[-1] in by:
+            # the last point / icon must be read, not flashed: hold the scene a beat past it (never into the next cutaway:
+            # the clamp below). Coverage trial reel 1: 'Meaning' was on screen 0.4 s and the Reviewer never saw it
+            end = max(end, frame(s.reveal_words[-1]) + sec(scene_kit.LAST_REVEAL_HOLD_US))
+        raw.append((s, ids, frame, start, end, count_f))
+    events = []
+    for s, ids, frame, start, end, count_f in sorted(raw, key=lambda r: r[3]):
+        # the next cutaway's start: the other scenes' and the full b-roll's (never this scene's own nominal start, which the
+        # cut snap below may move: clamping to it cut a list to 3 frames)
+        starts = sorted([a for a, _b in cutaways] + [r[3] for r in raw if r[0] is not s])
+        cut_before = max((c for c in cuts if start - BROLL_SNAP_F <= c < start), default=None)
+        if cut_before is not None and (not events or cut_before >= events[-1].end_f):
+            start = cut_before
+        prev_end = max([b for _a, b in cutaways if b <= start] + [e.end_f for e in events], default=None)
+        if prev_end is not None and 0 < start - prev_end < scene_kit.GAP_MERGE_F:  # a b-roll just before: no speaker sliver between
+            start = prev_end
+        nxt = min((a for a in starts if a > start), default=total)
+        if nxt - end < scene_kit.GAP_MERGE_F:
+            end = nxt
+        ahead = min((c for c in cuts if end < c <= end + BROLL_SNAP_F), default=None)
+        if ahead is not None and ahead <= nxt:
+            end = ahead
+        end = min(end, nxt, total)
+        if end - start < 2:
+            continue
+        span = [i for iid in ids for i in range(items[iid].word_start, items[iid].word_end + 1)]
+        span = span[span.index(s.from_word):span.index(s.to_word) + 1] if s.from_word in span and s.to_word in span else []
+        keys = [_bare(t) for t in mo.stack_words(s.text)] if s.kind.value in ("type_scene", "quote_scene") else []
+        ws, k = [], 0
+        for i in span:
+            w = by.get(i)
+            if w is None or w.filler:
+                continue
+            text = caption_text(_fixed(w, w, word_fixes), script)
+            is_key = k < len(keys) and _bare(text) == keys[k]
+            k += is_key
+            ws.append(SceneWord(text=text, f=max(0, frame(i) - start), end_f=max(1, frame(i, end=True) - start), key=is_key))
+        if s.kind.value in ("list_scene", "icon_scene"):
+            reveal = [max(0, frame(w) - start) for w in s.reveal_words]
+        elif s.kind.value == "stat_scene":
+            reveal = [count_f]
+        else:
+            reveal = [w.f for w in ws if w.key]
+        events.append(SceneEvent(id=s.id, kind=s.kind.value, start_f=start, end_f=end, asset=f"{scene_kit.ASSET_PREFIX}{s.id}", text=s.text.strip(),
+                                 items=[x.strip() for x in s.items], reveal_f=reveal, value=s.value, count_f=count_f, style=s.style or "dark",
+                                 color=mo.color_of(s.color_role or "answer", accent, base_color), accent=accent, words=ws, index=len(events)))
+    return events
 
 
 def speech_regions(story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, merge_us: int = 300_000) -> list[list[int]]:
@@ -1223,6 +1358,31 @@ def compile_timeline(
     # ---- motion track (overlay kit): word anchors → frames, caption-hide windows, the boxes each element paints in
     motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color)
 
+    # ---- coverage-first: designed full-screen scenes on the picture track (reel.scene_kit). Each shows the words said over
+    # it, so the captions are hidden there; its file is named by the hash of its render props (scene_assets below)
+    designed = []
+    if finish.scenes:
+        from reel import scene_kit
+
+        full_broll = [(c.at_f, c.at_f + c.dur_f) for c in video if c.id.startswith("br_")]
+        base_cuts = [v.at_f for v in video if v.id.startswith("v_") and v.at_f > 0]
+        # camera changes inside a base shot are picture cuts too: a scene starting 5 frames after the source cut to another
+        # camera left those frames of the other person showing (trial reel 3, a Reviewer major); the scene snaps onto them
+        base_cuts = sorted(set(base_cuts) | set(camera_cuts(video, scene_cuts, fps)))
+        designed = scene_events(finish, story, by, word_out_frame, fps, total, accent, base_color, full_broll, base_cuts, word_fixes, cap_script)
+        for ev in designed:
+            s = next(x for x in finish.scenes if x.id == ev.id)
+            assets[ev.asset] = Asset(id=ev.asset, kind=AssetKind.video, uri="", duration_us=tb.frame_to_us(ev.end_f - ev.start_f, fps),
+                                     license=scene_kit.LICENCE)
+            video.append(VideoClip(id=f"{scene_kit.PREFIX}{ev.id}", asset=ev.asset, at_f=ev.start_f, dur_f=ev.end_f - ev.start_f, src_in_us=0,
+                                   src_out_us=tb.frame_to_us(ev.end_f - ev.start_f, fps), src=Provenance(item=s.item, words=[s.from_word, s.to_word])))
+        captions.hidden = merge_windows(captions.hidden + [[ev.start_f, ev.end_f] for ev in designed])
+        # nothing in the overlay draws over a scene: an element's minimum on-screen time (a stack's 1.2 s) must not carry it
+        # into the scene that follows (trial reel 1: 'SATISFACTION' ghosted over the icon scene's first frames)
+        motion = clip_to_scenes(motion, designed)
+        graphics = [g for g in clip_to_scenes([g for g in graphics if g.kind not in WHOLE_REEL_GRAPHICS], designed)] + \
+            [g for g in graphics if g.kind in WHOLE_REEL_GRAPHICS]
+
     # ---- P2 footage fx under cards and behind the speaker (docs/product/fx-footage.md)
     from reel import fx
 
@@ -1232,24 +1392,26 @@ def compile_timeline(
     titles += [TitleEvent(id=f"cutout_{e.id}", text=words_behind[e.id], start_f=e.start_f, end_f=e.end_f, role="cutout", layer="behind")
                for e in cutouts if words_behind.get(e.id)]
     # ---- sound from motion: each element's fixed cues, from the synthesised pack in the style's mood (ordinary sfx clips)
-    allowed = {k: v for k, v in idx.sfx.items() if k not in idx.refused} if motion else {}  # the licence gate's refusals hold for cues too
+    allowed = {k: v for k, v in idx.sfx.items() if k not in idx.refused} if motion or designed else {}  # the licence gate's refusals hold for cues too
     used_s: dict[str, float] = {}
     for it in story.items:  # the speech the cues sit under: each clip's level, weighted by its words' time in the reel
         ws_ = [by[i] for i in range(it.word_start, it.word_end + 1) if i in by]
         if ws_:
             used_s[it.clip] = used_s.get(it.clip, 0.0) + (ws_[-1].end_us - ws_[0].start_us) / 1e6
     speech = mo.speech_stem_lufs([(levels[c].speech_db, s) for c, s in used_s.items() if levels and c in levels])
-    for clip_id, asset_id, at_f, gain in motion_cues(motion, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech):
+    cue_events = motion + [MotionEvent(id=ev.id, kind=ev.kind, start_f=ev.start_f, end_f=ev.end_f, band="center",  # scenes cue like the kit
+                                       reveal_f=[ev.start_f + r for r in ev.reveal_f]) for ev in designed]
+    for clip_id, asset_id, at_f, gain in motion_cues(cue_events, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech):
         place_sfx(clip_id, asset_id, at_f, gain)
 
-    return Timeline(
+    return scene_assets(Timeline(
         fps=f"{fps.numerator}/{fps.denominator}", width=width, height=height, duration_f=total,
         assets=assets, video=video, audio=audio, transitions=transitions, ducking=ducking, captions=captions,
-        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics, motion=motion, backdrops=backdrops, cutouts=cutouts,
+        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics, motion=motion, backdrops=backdrops, cutouts=cutouts, designed=designed,
         grade=Grade(look=brand_look or finish.grade.look, strength=finish.grade.strength if finish.grade.look != "none" or brand_look else 0.0,
                     grain=finish.grade.grain, vignette=finish.grade.vignette),
         plan_ref={"story": _digest(story), "finish": _digest(finish)},
-    )
+    ))
 
 
 def dry_run(story: StoryPlan, words: WordTable, clips: dict[str, ClipInfo], fps: Fraction, idx: Indexes,

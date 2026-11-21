@@ -62,7 +62,22 @@ def run_gates(ws: Workspace, tl: Timeline, story: StoryPlan, brief: brief_mod.Br
         from reel import cutout
 
         results.append(cutout.gate_result(ws.path("render")))
+    style = _style(ws, brief)
+    from reel import coverage
+
+    if coverage.targets(style) or tl.designed:  # coverage-first: only reels with a coverage style or scenes (old verdicts unchanged)
+        results.append(coverage.gate(tl, style))
     return qa.apply_modes(results)
+
+
+def _style(ws: Workspace, brief):
+    """The house style of this reel's brief (the run's, else the project's), or None (unreadable: None, never fatal here)."""
+    from reel import styles
+
+    try:
+        return styles.for_brief(brief or brief_mod.load_brief(project.brief_path(ws)))
+    except Exception:  # noqa: BLE001 — the finish pass already failed loudly on a bad style name
+        return None
 
 
 def _beauty_gate(ws: Workspace) -> qa.GateResult:
@@ -226,7 +241,7 @@ def decide_verdict(gates: list[qa.GateResult], review: Review | None, criteria: 
     return {"status": status, "reasons": reasons, "warnings": warnings, "fix_request": request}
 
 
-def verdict_md(v: dict, gates: list[qa.GateResult], review: Review | None, proof_open: list[dict]) -> str:
+def verdict_md(v: dict, gates: list[qa.GateResult], review: Review | None, proof_open: list[dict], creative: list[str] | None = None) -> str:
     head = "✅ SENDABLE" if v["status"] == "sendable" else "⏸ HOLD"
     lines = [f"# {head}", ""]
     if v["reasons"]:
@@ -245,6 +260,7 @@ def verdict_md(v: dict, gates: list[qa.GateResult], review: Review | None, proof
         if review.rubric:
             lines += ["## Rubric (fixed before the edit)", "",
                       *[f"- {'✓' if r.met else '✗'} `{r.id}`" + (f": {r.evidence}" if r.evidence else "") for r in review.rubric], ""]
+    lines += creative or []
     lines += ["## Gates", "", "| gate | | mode | detail |", "|---|---|---|---|"]
     lines += [f"| {g.gate} | {'✓' if g.ok else '✗'} | {g.mode} | {g.detail} |" for g in gates]
     return "\n".join(lines) + "\n"
@@ -264,7 +280,9 @@ def recompute(ws: Workspace) -> dict | None:
     proof_open = next((g.measured.get("open", []) for g in gates if g.gate == "proof_words"), [])
     atomic_write_json(gp, [g.as_dict() for g in gates])
     atomic_write_json(ws.path("qa", "verdict.json"), v | {"proof_open": proof_open})
-    atomic_write_bytes(ws.path("qa", "verdict.md"), verdict_md(v, gates, review, proof_open).encode())
+    from reel import creative_critic as _cc
+
+    atomic_write_bytes(ws.path("qa", "verdict.md"), verdict_md(v, gates, review, proof_open, _cc.md(_cc.load(ws.root))).encode())
     return v
 
 
@@ -283,18 +301,31 @@ def run(ws: Workspace, options: dict, caller=claude_call.call) -> dict:
 
     criteria = rubric.load(ws)
     sheet_paths = final_sheets(ws, tl)
+    from reel import creative_critic
+
+    style = _style(ws, brief)
+    critic = creative_critic.enabled(style)  # coverage-first: taste notes, only for styles that ask for them
+    extra = "\n".join(creative_critic.input_section(tl, style)) + "\n" if critic else ""
     atomic_write_bytes(ws.path("qa", "review_input.md"),
-                       (review_input(ws, tl, story, brief, gates, sheet_paths, strips, pace) + "\n".join(rubric.md(criteria)) + "\n").encode())
+                       (review_input(ws, tl, story, brief, gates, sheet_paths, strips, pace) + "\n".join(rubric.md(criteria)) + "\n" + extra).encode())
     review = None
+    ws.path("qa", "creative.json").unlink(missing_ok=True)
     if not options.get("skip_review"):
-        d = decide.decide(caller, ws, label="review", prompt=REVIEW_PROMPT, model=Review, persona=REVIEWER_PERSONA,
+        from reel.schemas.review import CreativeReview
+
+        d = decide.decide(caller, ws, label="review", prompt=REVIEW_PROMPT + (creative_critic.PROMPT_ADD if critic else ""),
+                          model=CreativeReview if critic else Review, persona=REVIEWER_PERSONA,
                           effort=REVIEW_EFFORT, check=lambda r: rubric.check(r, criteria))
-        review = d.plan
+        review, creative = creative_critic.split(d.plan)
         atomic_write_json(ws.path("qa", "review.json"), review.model_dump(mode="json"))
+        if creative is not None:  # never part of the verdict or the fix request
+            atomic_write_json(ws.path("qa", "creative.json"), creative)
     v = decide_verdict(gates, review, criteria)
     proof_open = next((g.measured.get("open", []) for g in gates if g.gate == "proof_words"), [])
     atomic_write_json(ws.path("qa", "gates.json"), [g.as_dict() for g in gates])
     atomic_write_json(ws.path("qa", "verdict.json"), v | {"proof_open": proof_open})
-    atomic_write_bytes(ws.path("qa", "verdict.md"), verdict_md(v, gates, review, proof_open).encode())
+    from reel import creative_critic as _cc
+
+    atomic_write_bytes(ws.path("qa", "verdict.md"), verdict_md(v, gates, review, proof_open, _cc.md(_cc.load(ws.root))).encode())
     return {"verdict": v["status"], "reasons": len(v["reasons"]), "warnings": len(v["warnings"]),
             "reviewer_issues": len(review.issues) if review else None}

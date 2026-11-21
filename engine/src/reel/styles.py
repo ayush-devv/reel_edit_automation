@@ -70,6 +70,15 @@ class Style(BaseModel):
     # pacing (story pass: guidance in the finish context, a warning at most — the finish plan cannot change the cut)
     max_pause_ms: int | None = None
     cuts_per_min: float | None = None
+    # coverage-first (reel.coverage, docs/product/coverage-first.md): how little of the reel may show the speaker. Set =
+    # the finish context asks for a picture decision per line, and the validator rejects a plan whose compiled picture
+    # shows the speaker more than `max_speaker_share` of the time or longer than `max_talking_head_s` in one stretch, or
+    # cuts less than `min_cuts_per_min`. Unset (the default) = no coverage rules, no scenes offered
+    max_speaker_share: float | None = None  # 0–1
+    max_talking_head_s: float | None = None  # seconds
+    min_cuts_per_min: float | None = None
+    # the Reviewer also writes creative taste notes against this style and the decoded references (never auto-fixed)
+    creative_review: bool = False
     # editing rules the finish pass follows for this style (a register such as creator-energetic): short imperative
     # lines, shown in the finish context where they replace the default restraint; guidance, never a lockable field
     editor_rules: list[str] = Field(default_factory=list)
@@ -112,7 +121,8 @@ class Style(BaseModel):
     @model_validator(mode="after")
     def _checks(self) -> "Style":
         for f, lo, hi in (("look_strength", 0, 1), ("grain", 0, 0.6), ("vignette", 0, 0.7), ("punch_in_max_scale", 1, 2),
-                          ("sfx_per_min", 0, 120), ("cuts_per_min", 0, 200), ("max_pause_ms", 0, 5000)):
+                          ("sfx_per_min", 0, 120), ("cuts_per_min", 0, 200), ("max_pause_ms", 0, 5000),
+                          ("max_speaker_share", 0, 1), ("max_talking_head_s", 1, 60), ("min_cuts_per_min", 0, 120)):
             x = getattr(self, f)
             if x is not None and not lo <= x <= hi:
                 raise ValueError(f"{f} {x} must be within {lo}–{hi}")
@@ -145,7 +155,8 @@ class Style(BaseModel):
 
 
 PACING = ("max_pause_ms", "cuts_per_min")  # the story pass's: guidance only, nothing a finish plan can break
-LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", "editor_rules", "sound_mood", *PACING))
+COVERAGE = ("max_speaker_share", "max_talking_head_s", "min_cuts_per_min", "creative_review")  # always enforced / on: not lockable
+LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", "editor_rules", "sound_mood", *PACING, *COVERAGE))
 
 
 # ------------------------------------------------------------------ storage
@@ -267,7 +278,7 @@ def pack_md(style: Style | None, brand=None) -> str:
         return ""
     skip = brand_fixed(brand)
     data = {k: v for k, v in style.model_dump(exclude_none=True).items()
-            if k not in ("name", "description", "locked", "editor_rules") and k not in skip and not (k == "fx_max" and not v)}
+            if k not in ("name", "description", "locked", "editor_rules", *COVERAGE) and k not in skip and not (k == "fx_max" and not v)}
     if "caption_tokens" in data:
         data["caption_tokens"] = {k: v for k, v in data["caption_tokens"].items() if k not in skip_tokens(brand)}
     locked = [f for f in style.locked if f not in skip]

@@ -264,7 +264,8 @@ def _finish_valid(ctx: StageContext) -> bool:
     issues += perception_issues(ctx.ws, fin, story, inp.words)
     if inp.style is not None:  # a cached plan must also meet locks added to the house style since it was made
         issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
-    return not errors(issues)
+    # coverage misses the finish pass already accepted on its last round (decide.SOFT_LAST) never re-buy it on a later run
+    return not [i for i in errors(issues) if i.code not in decide.SOFT_LAST]
 
 
 def _finish(ctx: StageContext) -> dict:
@@ -451,7 +452,16 @@ def _render_hash(ctx: StageContext) -> str:
                         "broll": _fp(ctx, "broll/index.json"),
                         "voice": [_fp(ctx, "perception/voice_enhance.json"), *(_fp(ctx, str(p.relative_to(ctx.ws.root))) for p, _g in enhanced_voice(ctx).values())],
                         "mezz": _mezz_fps(ctx), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx), **_cutout_key(_timeline(ctx)),
+                        **_scene_key(_timeline(ctx)),
                         **({"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {})})  # 3c.1; off: old hashes unchanged
+
+
+def _scene_key(tl: Timeline) -> dict:
+    """Designed scenes (reel.scene_kit): the scene renderer's code joins the base hashes only when the reel has one (old
+    hashes unchanged). Each scene's content is already in the slice: its file is named by the hash of its props."""
+    from reel import scene_kit
+
+    return scene_kit.code_key(tl)
 
 
 def _cutout_key(tl: Timeline) -> dict:
@@ -489,7 +499,10 @@ def clip_luts(ctx: StageContext, tl: Timeline) -> tuple[dict, dict]:
     from reel.perception.audio import read_frames
 
     luts, measured = {}, {}
-    for asset in sorted({c.asset for c in tl.video}):  # base clips and full-frame b-roll get the same treatment
+    from reel import scene_kit
+
+    # base clips and full-frame b-roll get the same treatment; designed scenes keep their own palette (never corrected)
+    for asset in sorted({c.asset for c in tl.video if not scene_kit.is_scene_clip(c.id)}):
         m = color.measure(read_frames(ctx.ws.root / tl.assets[asset].uri, fps=1.0, width=160)[0])
         gains, exposure = (m["gains"], m["exposure"]) if tl.grade.correct else ([1.0, 1.0, 1.0], 1.0)
         measured[asset] = m
@@ -520,7 +533,7 @@ def _video_fp(ctx: StageContext, tl: Timeline) -> str:
     beauty = {"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {}  # off: old fingerprints unchanged
     return hash_inputs({**beauty, "timeline": d, "faces": _fp(ctx, "perception/faces.json"), "scenes": _fp(ctx, "perception/scenes.json"),
                         "speakers": _fp(ctx, "perception/speakers.json"), "broll": _fp(ctx, "broll/index.json"), "mezz": _mezz_fps(ctx),
-                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx), **_cutout_key(tl)})
+                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx), **_cutout_key(tl), **_scene_key(tl)})
 
 
 def _beauty_code() -> str:
@@ -556,6 +569,9 @@ def _render(ctx: StageContext) -> dict:
     # an enhanced clip's floor is its enhanced floor (room tone is lowered to it; the voice chain denoises against it)
     rt = {k: (s, e, round(db + ev[k][1], 1) if k in ev else db) for k, (s, e, db) in room_tones(ctx).items()}
     tl = _timeline(ctx)
+    from reel import scene_kit
+
+    scenes_meta = scene_kit.ensure(tl, ctx.ws.root)  # designed scenes: render the missing ones (cached by their props' hash)
     base, meta_file = ctx.ws.path("render", "base.mov"), ctx.ws.path("render", "base.meta.json")
     video_fp = _video_fp(ctx, tl)
     prev = (_read_json(ctx, "render", "base.meta.json") or {}).get("video_fp")
@@ -588,6 +604,8 @@ def _render(ctx: StageContext) -> dict:
         else:
             ctx.ws.path("render", "beauty.json").unlink(missing_ok=True)
     atomic_write_json(meta_file, {"video_fp": video_fp})
+    if scenes_meta:
+        meta["scenes"] = scenes_meta
     return meta | {"voice_enhanced": sorted(ev), "grade": {"look": tl.grade.look, "strength": tl.grade.strength, "clips": measured}, "room_tone": {k: {"s": round(v[0] / 1e6, 2), "e": round(v[1] / 1e6, 2), "dbfs": v[2]} for k, v in rt.items()}}
 
 
@@ -747,7 +765,26 @@ def _qa_hash(ctx: StageContext) -> str:
                         "schema": decide.schema(Review), "gates": config.QA_GATES, "trusted": config.REVIEWER_TRUSTED,
                         "code": hash_inputs([file_fingerprint(Path(m.__file__)) for m in (verdict, qa_mod, cuts)]),
                         "cut_inputs": [_fp(ctx, f) for f in ("timeline/timeline.json", "perception/words.json", "perception/edges.json")],
-                        "skip_review": bool(ctx.options.get("skip_review")), **_model_key(ctx)})
+                        "skip_review": bool(ctx.options.get("skip_review")), **_model_key(ctx), **_qa_style_key(ctx)})
+
+
+def _qa_style_key(ctx: StageContext) -> dict:
+    """Coverage-first: a style with coverage targets or the creative critic adds its own content and that code to the QA
+    hash (the gate and the critic read them). Other reels: no key, old hashes unchanged."""
+    from reel import styles
+
+    try:
+        st = styles.for_brief(brief_mod.load_brief(ctx.options.get("brief")) or brief_mod.load_brief(project.brief_path(ctx.ws)))
+    except Exception:  # noqa: BLE001
+        return {}
+    from reel import coverage, creative_critic
+
+    if st is None or not (coverage.targets(st) or creative_critic.enabled(st)):
+        return {}
+    from reel.schemas.review import CreativeReview
+
+    return {"coverage_style": [_house_style_fp(ctx), file_fingerprint(Path(coverage.__file__)), file_fingerprint(Path(creative_critic.__file__)),
+                               decide.schema(CreativeReview) if creative_critic.enabled(st) else None]}
 
 
 def _qa(ctx: StageContext) -> dict:
@@ -828,6 +865,9 @@ def _preview(ctx: StageContext) -> dict:
         tl, _adapted = compile_for(ctx, inp, story, f)
         n = n or min(tl.duration_f, preview.hook_end_f(tl, story) + round(preview.TAIL_S * fps))
         short = preview.trim(tl, n)
+        from reel import scene_kit
+
+        scene_kit.ensure(short, ctx.ws.root)  # designed scenes in the opening (cached: the full render reuses them)
         base, ov = out / f".base_{name}.mov", out / f".overlay_{name}.mov"
         luts, _m = clip_luts(ctx, short)
         render.render_base(short, ctx.ws.root, base, faces=_faces(ctx), luts=luts, scenes=_read_json(ctx, "perception", "scenes.json"),
