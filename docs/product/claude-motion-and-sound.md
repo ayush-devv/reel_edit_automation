@@ -95,7 +95,27 @@ The gold set stored the YouTube copy the downloader picked (`tools/goldset/build
 - **For evaluation:** fetch the best stream (`bv*` without the mp4/height limits) so the comparison with the pro edit is fair.
 - **For clients:** ingest warns when a source is under 0.05 bits per pixel per frame and asks for the camera original (the branch's deblock is the fallback).
 
-### 3.7 Delivery
+### 3.7 Remotion packages to build the kit on (we use only the core, Lottie and fonts today)
+The renderer pins Remotion 4.0.538; Remotion's Agent Skills describe 4.0.543. Upgrade first, then add:
+
+| Package | What it gives the kit | Today's equivalent |
+|---|---|---|
+| `@remotion/rough-notation` | Hand-drawn highlight, circle, underline, strike-through, box and bracket, driven by `progress` (frame-exact) | Hand-written marker and strike in the manual version |
+| `@remotion/effects` | About 60 GPU effects on a layer: `glow`, `shine`, `lightLeak`, `zoomBlur`, `chromaticAberration`, `dropShadow`, `paper`, `halftone`, `noise`… plus `createEffect()` | ffmpeg-side shake / rgb_split / light_leak / exposure on the whole frame |
+| `@remotion/transitions` | `TransitionSeries` with fade / slide / wipe and overlays at the cut (e.g. a light leak) | 7 ffmpeg transitions |
+| `@remotion/motion-blur` | `HtmlInCanvasMotionBlur`: real motion blur on animated text and shapes, the "After Effects feel" of fast moves | None |
+| `@remotion/layout-utils` | `fitText` / `measureText`: text never overflows its band (the manual version found its overflow by eye) | None |
+| `@remotion/shapes`, `@remotion/paths`, `@remotion/noise` | Arrows, rings, pies, draw-on SVG paths, organic drift | None |
+| `@remotion/video-matting` | Subject separation (`modnet` for people): text behind the speaker, background blur, effects on the subject only | Our own `matte` stage for the behind-title |
+| Zod schema + `calculateMetadata` | `beats.json` as typed, validated props | Untyped props JSON |
+
+**How others drive Remotion.**
+- **Agent Skills.** Remotion's official Agent Skills, 28 rule files launched in January 2026, are now the supported way to give an agent Remotion knowledge. Remotion's hosted MCP server was shut down in October 2026.
+- **Agent as orchestrator.** Agentic pipelines use the coding agent as the orchestrator, with structured JSON in and a loudness-normalised MP4 out. The open `agentic-remotion-pipeline` scaffold is one example.
+- **Studio WebMCP.** Remotion Studio exposes WebMCP tools (inspect and select timeline items, seek, guides) from 4.0.518, but among the major agent harnesses only Codex implements WebMCP so far. Source edits are enough for us.
+- **Editable motion.** Studio's editable (`Interactive`) markup would let the owner adjust Claude's motion by hand in Studio, with the next run keeping those edits ("preserve user changes").
+
+### 3.8 Delivery
 Cap the delivery bitrate. Grain is temporal noise, and the creator-energetic reels were 65–74 Mbps (309–350 MB) with no cap. Use `-maxrate 20M -bufsize 40M` at CRF 18 (102 MB in the manual run), or lower the grain strength.
 
 ## 4. Plan
