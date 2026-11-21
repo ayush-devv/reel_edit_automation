@@ -221,6 +221,13 @@ CUES: dict[str, list[tuple[str, str, int]]] = {
     "orbit_ring": [("whoosh", "start", 0), ("sparkle", "start", TIMING_MS["ring_draw"])],  # the ring closes, icons lock on
     "path_trail": [("whoosh", "start", 0), ("tick", "last_reveal", 0)],  # the dot sets off; the last word lands
     "burst": [("land", "start", 0), ("sparkle", "start", TIMING_MS["burst_fly"])],  # the pop; the particles lock into the ring
+    # coverage-first scenes (reel.scene_kit): the cut into the scene whooshes; then the scene's own beats. Their anchors are
+    # absolute frames (compile shifts the scene's relative reveal frames); renderer/src/scenes animate from the same frames
+    "type_scene": [("whoosh", "start", 0), ("land", "last_reveal", 0)],  # the last key word slams in
+    "list_scene": [("whoosh", "start", 0), ("note", "reveal", 0)],  # each point a note, rising
+    "icon_scene": [("whoosh", "start", 0), ("tick", "reveal", 0)],  # each icon pops on its noun
+    "stat_scene": [("whoosh", "start", 0), ("land", "last_reveal", 0), ("sparkle", "last_reveal", 200)],  # the count lands
+    "quote_scene": [("whoosh", "start", 0), ("scratch", "reveal", 0)],  # the marker sweeps each key word
 }
 # How far under the speech each cue sits (dB, K-weighted: the cue's loudest 400 ms against the speech's median momentary
 # loudness). Design rule 12–20 dB under: the hits that carry a move a little nearer, the shimmer furthest under.

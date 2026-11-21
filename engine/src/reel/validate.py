@@ -345,6 +345,7 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
     issues += validate_motion(fin, story, words, uid)
     issues += validate_layouts(fin, story)  # structure only; the two-face rule needs perception (validate_layout_faces)
     issues += validate_fx(fin, story, words, idx, uid)  # P2 footage fx; the one-face rule for cut-outs needs perception
+    issues += validate_scenes(fin, story, words, idx, uid)  # coverage-first: designed scenes and the picture decision per line
     issues += number_issues(fin, story, words)
 
     for n, b in enumerate(fin.broll):
@@ -808,6 +809,17 @@ def number_checks(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[t
             continue
         for suffix, text in motion_texts(m):
             checks.append((f"motion[{n}].{suffix}", numbers.strip_list_marker(text), motion_said(m, story, words, NUMBER_WINDOW)))
+    for n, s in enumerate(fin.scenes):  # scene text like a card's; a stat_scene's number like a counter's (it must be said)
+        if s.item not in items or (s.to_item and s.to_item not in items):
+            continue
+        said_s = motion_said(s, story, words, NUMBER_WINDOW)
+        if s.kind.value == "stat_scene":
+            checks.append((f"scenes[{n}].text", numbers.counter_text(s.text, s.value), said_s))
+            continue
+        texts = [("text", s.text)] if s.text.strip() else []
+        if s.kind.value == "list_scene":
+            texts += [(f"items[{k}]", x) for k, x in enumerate(s.items)]
+        checks += [(f"scenes[{n}].{suffix}", numbers.strip_list_marker(t), said_s) for suffix, t in texts]
     out = []
     for path, shown, spoken in checks:
         status, detail = numbers.compare(shown, spoken)
@@ -822,7 +834,8 @@ def number_issues(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[I
     said (gold reel: "~33% lean mass" counting up through 29% for "about a third" in medical advice)."""
     out = []
     for path, shown, status, detail in number_checks(fin, story, words):
-        counter = path.startswith("graphics[") and fin.graphics[int(path[9:path.index("]")])].kind.value == "counter"
+        counter = (path.startswith("graphics[") and fin.graphics[int(path[9:path.index("]")])].kind.value == "counter") or (
+            path.startswith("scenes[") and fin.scenes[int(path[7:path.index("]")])].kind.value == "stat_scene")
         if status == "mismatch":
             out.append(Issue("number_mismatch", path, f"“{shown}”: {'; '.join(detail)}.",
                              "Show the number the speaker says (or drop it): on-screen numbers must match the speech."))
@@ -1382,4 +1395,247 @@ def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = 
                 f"Use a scale ≤ {style.punch_in_max_scale}.")
     # pacing (max_pause_ms, cuts_per_min) is decided by the story pass and the cut engine, and measured only after the
     # render (qa/pace.json): it is guidance in the context, not checked against a finish plan
+    return issues
+
+
+# ------------------------------------------------------------------ coverage-first scenes (finish.scenes / finish.coverage)
+
+
+def _scene_span(s, story: StoryPlan) -> list[int]:
+    """The global word indices a scene spans, in output order (across its items); [] when its anchors don't fit."""
+    from reel.compile import span_words
+
+    return span_words(story, s)
+
+
+def _said_in_order(keys: list[str], said: list[str]) -> bool:
+    k = 0
+    for w in said:
+        if k < len(keys) and w == keys[k]:
+            k += 1
+    return k == len(keys)
+
+
+def validate_scenes(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: Indexes, uid=None) -> list[Issue]:
+    """Designed full-screen scenes (reel.scene_kit) and the coverage list. Rules apply only when a plan has scenes or a
+    coverage list: a plan written before them gets no new issue (cached plans stay valid).
+    - anchors: items, words inside them, `to_item` after `item`, reveal words inside the span and in order;
+    - length: scene_kit.MIN_US … MAX_US[kind]; never in the reel's first second or under the hook title;
+    - per kind: key words that are said in the span (type / quote), 2–5 short list points, 1–3 real icons, a stat's {n};
+    - nothing else draws over a scene: no motion element, graphic, b-roll, effect, cut-out or transition at a cut it covers;
+    - variety: never more than scene_kit.SAME_KIND_RUN scenes of one kind in a row."""
+    from reel import motion as mo
+    from reel import scene_kit
+    from reel.compile import TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, _bare, group_items
+
+    if not fin.scenes and not fin.coverage:
+        return []
+    issues: list[Issue] = []
+    items = {it.id: it for it in story.items}
+    order = [it.id for it in story.items]
+    by = words.by_index()
+    pos = _out_us(story, words)
+
+    def t_us(item_id: str, w: int, end: bool = False) -> int:
+        start, src0 = pos.get(item_id, (0, 0))
+        word = by.get(w)
+        return start + (((word.end_us if end else word.start_us) - src0) if word else 0)
+
+    def quote(w: int) -> str:
+        return f"{w} '{by[w].text}'" if w in by else str(w)
+
+    spans: list[tuple[int, int, int]] = []  # (start µs, end µs, n)
+    for n, s in enumerate(fin.scenes):
+        path, kind = f"scenes[{n}]", s.kind.value
+        if uid is not None:
+            uid(f"{path}.id", s.id)
+        if s.style not in ("", *scene_kit.STYLES):
+            issues.append(Issue("bad_style", f"{path}.style", f"Scene style '{s.style}' is not available.", f"Use one of {list(scene_kit.STYLES)} (\"\" = dark)."))
+        if s.color_role not in ("", *scene_kit.COLOR_ROLES):
+            issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{s.color_role}' is not known.", f"Use one of {list(scene_kit.COLOR_ROLES)} or \"\"."))
+        if s.item not in items:
+            issues.append(Issue("unknown_item", f"{path}.item", f"Story item '{s.item}' does not exist.", f"Use one of {order}."))
+            continue
+        last = s.item
+        if s.to_item:
+            if s.to_item not in items:
+                issues.append(Issue("unknown_item", f"{path}.to_item", f"Story item '{s.to_item}' does not exist.", f"Use one of {order}, or \"\" for one item."))
+                continue
+            if order.index(s.to_item) < order.index(s.item):
+                issues.append(Issue("scene_to_item_order", f"{path}.to_item", f"to_item {s.to_item} comes before item {s.item}.",
+                                    "Name the line the scene starts on in `item` and a later one (or \"\") in `to_item`."))
+                continue
+            last = s.to_item
+        bad = False
+        for fld, iid, w in (("from_word", s.item, s.from_word), ("to_word", last, s.to_word)):
+            it = items[iid]
+            if not it.word_start <= w <= it.word_end:
+                issues.append(Issue("word_outside_item", f"{path}.{fld}", f"Word {w} is outside item {iid} ({it.word_start}–{it.word_end}).",
+                                    f"Pick a word between {it.word_start} and {it.word_end}."))
+                bad = True
+        span = [] if bad else _scene_span(s, story)
+        if bad or not span:
+            if not bad:
+                issues.append(Issue("reversed_range", path, "from_word is after to_word.", "Swap them."))
+            continue
+        start, end = t_us(s.item, s.from_word), t_us(last, s.to_word, end=True)
+        dur = end - start
+        hi = scene_kit.MAX_US.get(kind, 6_500_000)
+        if dur < scene_kit.MIN_US:
+            issues.append(Issue("scene_too_short", path, f"The scene covers {dur / 1e6:.1f} s of speech (words {quote(s.from_word)}–{quote(s.to_word)}).",
+                                f"Cover at least {scene_kit.MIN_US / 1e6:.0f} s: end it a few words later (or start earlier)."))
+        if dur > hi:
+            issues.append(Issue("scene_too_long", path, f"The scene covers {dur / 1e6:.1f} s.",
+                                f"Keep a {kind} ≤ {hi / 1e6:.1f} s: split it into two different scenes, or give part of it back to the speaker."))
+        if start < scene_kit.HOOK_CLEAR_US:
+            issues.append(Issue("scene_in_hook", path, "The scene starts in the reel's first second.",
+                                "Open on the speaker: start the scene later in the hook line, or on a later line."))
+        if fin.hook_title.text.strip() and order:
+            first = items[order[0]]
+            a, b = by.get(first.word_start), by.get(first.word_end)
+            title_end = min(max((b.end_us - a.start_us) if a and b else 0, TITLE_MIN_US), TITLE_MAX_US)
+            if start < title_end:
+                issues.append(Issue("scene_under_title", path, "The scene starts while the hook title is on screen.",
+                                    "Start it after the opening line, or drop the hook title."))
+        said = [_bare(by[i].text) for i in span if i in by and not by[i].filler]
+        key = [_bare(t) for t in mo.stack_words(s.text)]
+        if kind in ("type_scene", "quote_scene"):
+            if not 1 <= len(key) <= scene_kit.KEY_MAX_WORDS:
+                issues.append(Issue("scene_text", f"{path}.text", f"{kind} has {len(key)} key words.",
+                                    f"Give 1–{scene_kit.KEY_MAX_WORDS} key words, exactly as said in the span (the scene shows every word said anyway)."))
+            elif not _said_in_order(key, said):
+                issues.append(Issue("scene_key_not_said", f"{path}.text", f"'{s.text}' is not said, word for word and in order, between words "
+                                    f"{quote(s.from_word)} and {quote(s.to_word)}.", "Use words the speaker says during the scene, in their order."))
+            if kind == "quote_scene" and len(said) < 3:
+                issues.append(Issue("scene_text", path, "A quote needs a line: fewer than 3 words are said in this span.", "Cover the whole phrase, or use a type_scene."))
+        if kind == "list_scene":
+            if not scene_kit.LIST_MIN <= len(s.items) <= scene_kit.LIST_MAX:
+                issues.append(Issue("scene_items", f"{path}.items", f"list_scene has {len(s.items)} points.", f"Use {scene_kit.LIST_MIN}–{scene_kit.LIST_MAX} short labels."))
+            for k, x in enumerate(s.items):
+                if not x.strip() or len(x.strip()) > scene_kit.LIST_ITEM_MAX_CHARS:
+                    issues.append(Issue("scene_item_text", f"{path}.items[{k}]", f"Point '{x}' is empty or longer than {scene_kit.LIST_ITEM_MAX_CHARS} characters.",
+                                        "One to three words per point."))
+            if len(mo.stack_words(s.text)) > scene_kit.TITLE_MAX_WORDS:
+                issues.append(Issue("scene_text", f"{path}.text", "The list title is too long.", f"Use ≤ {scene_kit.TITLE_MAX_WORDS} words, or \"\"."))
+        if kind == "icon_scene":
+            if not 1 <= len(s.items) <= scene_kit.ICONS_MAX:
+                issues.append(Issue("scene_items", f"{path}.items", f"icon_scene has {len(s.items)} icons.", f"Use 1–{scene_kit.ICONS_MAX} icon ids from the Icon menu."))
+            for k, ic in enumerate(s.items):
+                if mo.icon_uri(ic) is None:
+                    from reel import icons
+
+                    near = icons.nearest(ic)
+                    issues.append(Issue("unknown_icon", f"{path}.items[{k}]", f"Icon '{ic}' is not a real id in the icon sets.",
+                                        f"Use one of the nearest real ids: {', '.join(near)} — or another id from the Icon menu." if near else
+                                        "Use an id from the Icon menu in the finish context, or one standard emoji."))
+            if not 1 <= len(key) <= scene_kit.KEY_MAX_WORDS:
+                issues.append(Issue("scene_text", f"{path}.text", f"The icon label has {len(key)} words.", f"Give a 1–{scene_kit.KEY_MAX_WORDS}-word label."))
+        if kind in ("list_scene", "icon_scene"):
+            at = {w: k for k, w in enumerate(span)}
+            if len(s.reveal_words) != len(s.items):
+                issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(s.reveal_words)} reveal words for {len(s.items)} items.",
+                                    "Give one reveal word per item: the word where that point / noun is said."))
+            elif any(w not in at for w in s.reveal_words):
+                issues.append(Issue("reveal_outside_span", f"{path}.reveal_words", f"Reveal word(s) {[w for w in s.reveal_words if w not in at]} are not between "
+                                    "from_word and to_word.", "Use words inside the scene's span."))
+            elif any(at[a] >= at[b] for a, b in zip(s.reveal_words, s.reveal_words[1:])):
+                issues.append(Issue("reveal_order", f"{path}.reveal_words", "Reveal words are not in spoken order.", "List them in the order they are said."))
+        elif s.reveal_words:
+            issues.append(Issue("reveal_unused", f"{path}.reveal_words", f"{kind} takes no reveal words (its key words reveal as they are said).", "Set reveal_words []."))
+        if kind == "stat_scene":
+            if s.value <= 0:
+                issues.append(Issue("stat_value", f"{path}.value", "stat_scene needs the spoken number in `value`.", "Set value to the number the speaker says."))
+            if "{n}" not in s.text:
+                issues.append(Issue("stat_format", f"{path}.text", "stat_scene text needs {n} where the number goes.", 'E.g. "{n}%" or "{n} hours a day".'))
+        elif s.value:
+            issues.append(Issue("value_unused", f"{path}.value", f"{kind} has no number.", "Set value 0 (a number that is the story: stat_scene)."))
+        spans.append((start, end, n))
+
+    # ---- nothing else draws over a scene
+    def over(a0: int, a1: int) -> list[int]:
+        return [n for s0, s1, n in spans if a0 < s1 and s0 < a1]
+
+    spans.sort()
+    for (s0, s1, n0), (t0, t1, n1) in zip(spans, spans[1:]):
+        if t0 < s1:
+            issues.append(Issue("scene_overlap", f"scenes[{n1}]", f"It overlaps scenes[{n0}].", "End the first scene before the next one starts."))
+    run, prev = 1, None
+    for _s0, _s1, n in spans:
+        k = fin.scenes[n].kind.value
+        run = run + 1 if k == prev else 1
+        prev = k
+        if run > scene_kit.SAME_KIND_RUN:
+            issues.append(Issue("scene_repeat", f"scenes[{n}].kind", f"{run} {k}s in a row look templated.",
+                                f"Use another kind here (type_scene, list_scene, icon_scene, stat_scene, quote_scene), or a b-roll / the speaker."))
+    for lst, name in ((fin.motion, "motion"), (fin.graphics, "graphics"), (fin.effects, "effects"), (fin.cutouts, "cutouts"), (fin.broll, "broll")):
+        for n, el in enumerate(lst):
+            kind = getattr(getattr(el, "kind", None), "value", getattr(el, "kind", ""))
+            if name == "motion" and kind in mo.CAPTION_KINDS:
+                continue
+            if name == "graphics" and kind in WHOLE_REEL_GRAPHICS:
+                continue
+            if el.item not in items:
+                continue
+            end_item = getattr(el, "to_item", "") or el.item
+            if end_item not in items:
+                continue
+            a0, a1 = t_us(el.item, el.from_word), t_us(end_item, el.to_word, end=True)
+            hit = over(a0, a1)
+            if hit:
+                what = f"scenes[{hit[0]}] ({fin.scenes[hit[0]].kind.value})"
+                issues.append(Issue("under_scene", f"{name}[{n}]", f"It plays while {what} covers the picture: it would never be seen, or would sit on the scene.",
+                                    "Move it to a line the speaker or b-roll shows, or drop it (the scene is the picture there)."))
+    for n, m in enumerate(fin.motion):
+        if m.kind.value in mo.CAPTION_KINDS and m.item in items and over(t_us(m.item, m.from_word), t_us(m.item, m.to_word, end=True)):
+            issues.append(Issue("keyword_swap_hidden", f"motion[{n}]", "The captions are hidden under a scene: the swap would never be seen.",
+                                "Swap a word on a line the speaker shows.", "warning"))
+    for n, t in enumerate(fin.transitions):
+        a = items.get(t.after_item)
+        if a is None or t.after_item == order[-1]:
+            continue
+        cut = t_us(a.id, a.word_end, end=True)
+        hit = [k for s0, s1, k in spans if s0 - 150_000 <= cut <= s1 + 150_000]
+        if hit:
+            issues.append(Issue("fx_under_scene", f"transitions[{n}].after_item", f"scenes[{hit[0]}] covers or touches the cut after {t.after_item}: "
+                                "the transition would play under the scene, or half-hidden at its edge.",
+                                "Remove it (the cut into or out of a scene is the picture change), or move it to a cut between two speaker shots."))
+
+    # ---- the coverage list: one decision per line
+    if fin.coverage:
+        issues += _coverage_list_issues(fin, story, items, order, group_items)
+    return issues
+
+
+def _coverage_list_issues(fin: FinishPlan, story: StoryPlan, items: dict, order: list[str], group_items) -> list[Issue]:
+    issues: list[Issue] = []
+    got = [c.item for c in fin.coverage]
+    if got != order:
+        missing = [i for i in order if i not in got]
+        extra = [i for i in got if i not in order]
+        issues.append(Issue("coverage_lines", "coverage", "The coverage list must name every story item once, in order"
+                            + (f"; missing {missing}" if missing else "") + (f"; unknown {extra}" if extra else "") + ".",
+                            f"Give one entry per item: {order}."))
+    scenes = {s.id: s for s in fin.scenes}
+    full = {b.id: b for b in fin.broll if b.mode != "pip"}
+    pip = {b.id: b for b in fin.broll if b.mode == "pip"}
+    cards = {g.id: g for g in fin.graphics if g.kind.value == "text_card" or g.backdrop.value in ("blur", "blur_dim")}
+    cards |= {m.id: m for m in fin.motion if m.backdrop.value in ("blur", "blur_dim")}
+    for n, c in enumerate(fin.coverage):
+        path, src = f"coverage[{n}]", c.source.value
+        pool = {"scene": scenes, "broll": full, "pip": pip, "backdrop_card": cards}.get(src)
+        if pool is None:
+            if c.shown_by:
+                issues.append(Issue("coverage_shown_by", f"{path}.shown_by", "A speaker line is shown by the speaker.", "Set shown_by [] (or name the source that shows it).", "warning"))
+            continue
+        if not c.shown_by:
+            issues.append(Issue("coverage_shown_by", f"{path}.shown_by", f"Line {c.item} is marked {src} but names no element.", f"List the id(s) of the {src} that show it."))
+        for k, eid in enumerate(c.shown_by):
+            el = pool.get(eid)
+            if el is None:
+                issues.append(Issue("coverage_shown_by", f"{path}.shown_by[{k}]", f"'{eid}' is not a {src} in this plan.", f"Name a {src} id from the plan."))
+                continue
+            span_items = group_items(story, el.item, getattr(el, "to_item", "")) or [el.item]
+            if c.item not in span_items:
+                issues.append(Issue("coverage_shown_by", f"{path}.shown_by[{k}]", f"{src} '{eid}' is not on line {c.item} (it is on {span_items}).",
+                                    "Name the element that plays over this line."))
     return issues

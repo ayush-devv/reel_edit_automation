@@ -334,6 +334,52 @@ class Cutout(_Strict):
     reason: str
 
 
+# ---- full-screen scenes and the picture decision per line (finish.scenes / finish.coverage; docs/product/coverage-first.md;
+# rules in reel.validate.validate_scenes, lowering in reel.compile, rendering in reel.scene_kit + renderer/src/scenes)
+
+
+class SceneKind(str, Enum):
+    type_scene = "type_scene"  # kinetic big type: the spoken words built word by word, the key phrase (text) huge
+    list_scene = "list_scene"  # a numbered list (items) that builds as each point is spoken (reveal_words); text = an optional title
+    icon_scene = "icon_scene"  # 1–3 icons (items, Icon menu ids) popping on their nouns (reveal_words), with a label (text)
+    stat_scene = "stat_scene"  # a spoken number (value, text = format with {n}) counting up on a ring, landing on to_word
+    quote_scene = "quote_scene"  # the line set as a designed quote, its key words (text) marked as they are said
+
+
+class Scene(_Strict):
+    """An opaque 1080×1920 designed scene on the PICTURE track over a word span: the voice carries on under it. Every scene
+    shows the words being said (captions are hidden over it); `text` / `items` are what it adds."""
+
+    id: str
+    kind: SceneKind
+    item: str  # story item id where it starts …
+    to_item: str  # … and the item where it ends ("" = the same item)
+    from_word: int  # global word index inside `item`: the scene starts on this word …
+    to_word: int  # … and ends after this word (inside `to_item`, or `item`)
+    text: str  # type_scene: the 1–4 key words (said in the span); list_scene: title or ""; icon_scene: 1–4-word label; stat_scene: format with {n}; quote_scene: the 1–4 key words to mark
+    items: list[str]  # list_scene: 2–5 point labels; icon_scene: 1–3 icon ids; else []
+    reveal_words: list[int]  # list_scene / icon_scene: the word where each item is said; else []
+    value: float  # stat_scene: the spoken number; else 0
+    style: str  # background: dark | light | accent ("" = dark)
+    color_role: str  # the key words' colour: answer | problem | neutral ("" = answer)
+    reason: str
+
+
+class CoverageSource(str, Enum):
+    speaker = "speaker"  # the line plays on the speaker (hook, an emotional beat, the payoff)
+    scene = "scene"  # a full-screen scene shows it (finish.scenes)
+    broll = "broll"  # full-frame b-roll shows it (finish.broll, mode full)
+    backdrop_card = "backdrop_card"  # a card over the blurred speaker (a graphic or motion element with backdrop blur / blur_dim, or a text_card)
+    pip = "pip"  # the speaker stays full frame with a picture-in-picture b-roll card
+
+
+class Coverage(_Strict):
+    item: str  # one entry per story item, in order
+    source: CoverageSource  # what the viewer mostly sees while this line is said
+    shown_by: list[str]  # ids of the scenes / b-roll / graphics / motion elements that show it ([] for speaker)
+    reason: str
+
+
 class FinishPlan(_Strict):
     hook_title: HookTitle
     grade: GradePlan
@@ -353,6 +399,10 @@ class FinishPlan(_Strict):
     jl_cuts: list[JLCut] = []  # J/L split edits at line boundaries; empty = every cut is a straight cut (the default)
     motion: list[Motion] = []  # the motion track: word-anchored kit elements in the overlay; empty = none (plans written before it)
     cutouts: list[Cutout] = Field(default_factory=list, exclude_if=_zero)  # P2 speaker cut-outs; empty = none (left out of the JSON)
+    # coverage-first: full-screen scenes on the picture track and the picture decision per line; empty = none (left out of
+    # the JSON, so plans without them dump, digest and compile exactly as before)
+    scenes: list[Scene] = Field(default_factory=list, exclude_if=_zero)
+    coverage: list[Coverage] = Field(default_factory=list, exclude_if=_zero)
 
 
 # ------------------------------------------------------------------ revisions

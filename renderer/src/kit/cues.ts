@@ -10,7 +10,12 @@ export const KIT = {
     "mark": [{"role": "scratch", "at": "start", "ms": 0}],
     "orbit_ring": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "sparkle", "at": "start", "ms": 600}],
     "path_trail": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "tick", "at": "last_reveal", "ms": 0}],
-    "burst": [{"role": "land", "at": "start", "ms": 0}, {"role": "sparkle", "at": "start", "ms": 450}]
+    "burst": [{"role": "land", "at": "start", "ms": 0}, {"role": "sparkle", "at": "start", "ms": 450}],
+    "type_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "land", "at": "last_reveal", "ms": 0}],
+    "list_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "note", "at": "reveal", "ms": 0}],
+    "icon_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "tick", "at": "reveal", "ms": 0}],
+    "stat_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "land", "at": "last_reveal", "ms": 0}, {"role": "sparkle", "at": "last_reveal", "ms": 200}],
+    "quote_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "scratch", "at": "reveal", "ms": 0}]
   }
 } as const;
 

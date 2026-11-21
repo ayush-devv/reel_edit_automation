@@ -1,0 +1,193 @@
+{
+ "metric": "reel.coverage.ref_coverage (V1 talking-head track = speaker frames; cuts/min = the decode's PySceneDetect count)",
+ "references": {
+  "cyberrshavkat": {
+   "duration_s": 22.12,
+   "speaker_share": 0.392,
+   "speaker_s": 8.68,
+   "longest_talking_head_s": 3.0,
+   "talking_head": [
+    [
+     0.0,
+     3.0
+    ],
+    [
+     9.22,
+     11.55
+    ],
+    [
+     15.14,
+     16.02
+    ],
+    [
+     19.65,
+     22.12
+    ]
+   ],
+   "cuts_per_min": 21.7,
+   "non_speaker": {
+    "scene": {
+     "count": 2,
+     "s": 9.81
+    },
+    "broll": {
+     "count": 1,
+     "s": 3.63
+    }
+   },
+   "decoded_talking_head_share": 0.39
+  },
+  "david23garci": {
+   "duration_s": 44.75,
+   "speaker_share": 0.765,
+   "speaker_s": 34.25,
+   "longest_talking_head_s": 21.97,
+   "talking_head": [
+    [
+     0.0,
+     2.9
+    ],
+    [
+     9.5,
+     31.47
+    ],
+    [
+     35.37,
+     44.75
+    ]
+   ],
+   "cuts_per_min": 16.1,
+   "non_speaker": {
+    "scene": {
+     "count": 1,
+     "s": 6.6
+    },
+    "broll": {
+     "count": 1,
+     "s": 3.9
+    }
+   },
+   "decoded_talking_head_share": 0.78
+  },
+  "digithronex": {
+   "duration_s": 24.21,
+   "speaker_share": 0.778,
+   "speaker_s": 18.84,
+   "longest_talking_head_s": 14.44,
+   "talking_head": [
+    [
+     0.0,
+     4.4
+    ],
+    [
+     9.77,
+     24.21
+    ]
+   ],
+   "cuts_per_min": 12.4,
+   "non_speaker": {
+    "broll": {
+     "count": 1,
+     "s": 5.37
+    }
+   },
+   "decoded_talking_head_share": 0.79
+  },
+  "fardinpathan": {
+   "duration_s": 41.47,
+   "speaker_share": 0.272,
+   "speaker_s": 11.28,
+   "longest_talking_head_s": 4.34,
+   "talking_head": [
+    [
+     0.0,
+     2.27
+    ],
+    [
+     3.73,
+     5.03
+    ],
+    [
+     7.93,
+     11.3
+    ],
+    [
+     37.13,
+     41.47
+    ]
+   ],
+   "cuts_per_min": 37.6,
+   "non_speaker": {
+    "scene": {
+     "count": 1,
+     "s": 1.46
+    },
+    "broll": {
+     "count": 2,
+     "s": 28.73
+    }
+   },
+   "decoded_talking_head_share": 0.27
+  },
+  "marcel_grauu": {
+   "duration_s": 37.64,
+   "speaker_share": 0.183,
+   "speaker_s": 6.87,
+   "longest_talking_head_s": 3.83,
+   "talking_head": [
+    [
+     0.0,
+     3.83
+    ],
+    [
+     32.63,
+     35.67
+    ]
+   ],
+   "cuts_per_min": 41.4,
+   "non_speaker": {
+    "broll": {
+     "count": 1,
+     "s": 28.8
+    },
+    "scene": {
+     "count": 1,
+     "s": 1.97
+    }
+   },
+   "decoded_talking_head_share": 0.18
+  },
+  "shallu_nishapodcast": {
+   "duration_s": 34.82,
+   "speaker_share": 0.875,
+   "speaker_s": 30.46,
+   "longest_talking_head_s": 13.4,
+   "talking_head": [
+    [
+     0.0,
+     13.4
+    ],
+    [
+     14.72,
+     17.64
+    ],
+    [
+     19.16,
+     28.64
+    ],
+    [
+     30.16,
+     34.82
+    ]
+   ],
+   "cuts_per_min": 12.1,
+   "non_speaker": {
+    "scene": {
+     "count": 3,
+     "s": 4.36
+    }
+   },
+   "decoded_talking_head_share": 1.0
+  }
+ }
+}

@@ -80,8 +80,9 @@ def cut_points(tl: Timeline) -> list[dict]:
         d["out_clip"], d["in_clip"] = a.id, b.id
         d["label"].append(f"{a.id[2:]}→{b.id[2:]}")
     for c in tl.video:
-        if c.id.startswith("br_"):
-            for f, kind in ((c.at_f, "broll_in"), (c.at_f + c.dur_f, "broll_out")):
+        if c.id.startswith(("br_", "sc_")):  # full b-roll and designed scenes (coverage-first) cut the picture in and out
+            what = "broll" if c.id.startswith("br_") else "scene"
+            for f, kind in ((c.at_f, f"{what}_in"), (c.at_f + c.dur_f, f"{what}_out")):
                 if 0 < f < tl.duration_f:
                     at(f)["kinds"].append(kind)
                     at(f)["label"].append(f"{kind.replace('_', ' ')} {c.id[3:]}")

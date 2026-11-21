@@ -267,7 +267,10 @@ def test_the_kit_and_the_engine_share_one_cue_table():
     src = (Path(config.REPO_ROOT) / "renderer" / "src" / "kit" / "cues.ts").read_text()
     lit = re.search(r"export const KIT = (\{.*?\}) as const;", src, re.S).group(1)
     assert json.loads(lit) == mo.cues_json()
-    assert set(mo.CUES) == set(mo.KINDS) - mo.CAPTION_KINDS  # every drawn kind makes a sound
+    from reel import scene_kit
+
+    # every drawn kind makes a sound, and so does every designed scene kind (coverage-first)
+    assert set(mo.CUES) == (set(mo.KINDS) - mo.CAPTION_KINDS) | set(scene_kit.KINDS)
     assert {r for v in mo.CUES.values() for r, _a, _ms in v} <= set(ROLES) and set(mo.CUE_GAIN_DB) == set(ROLES)
     assert {a for v in mo.CUES.values() for _r, a, _ms in v} <= {"start", "reveal", "last_reveal", "dock"}
 

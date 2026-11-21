@@ -1,0 +1,171 @@
+# Coverage-first editing (engine/coverage, 2026-11-21)
+
+**Status:** built on `engine/coverage` (from `engine/integration` 90911ea + `engine/mk-p0-fixes`), trialled unattended on
+the three gold reels. Results in §6.
+
+## 1. The problem, measured
+
+Every reel the engine made by itself showed the speaker's camera for 100 % of its runtime. The P0 trial timelines
+(`reel coverage` on them): speaker 100 % of 37.1 / 45.3 / 21.1 s, longest talking-head stretch = the whole reel, 9.7–13.2
+picture cuts a minute, 0 cutaways. The owner's reference reels show the speaker 18–39 % of the time and cut 22–41 times a
+minute. Their defining move is cutting **away** from the speaker to show each line while the voice carries on.
+
+Stock search rarely helps (the frame check correctly rejects most Pixabay clips; the P0 trial used 0 b-roll), so the
+engine needed a picture source it can always produce: **designed full-screen scenes**.
+
+## 2. The metric (`reel/coverage.py`, `reel coverage <project>`)
+
+Computed from `timeline.json`, so the validator (on a compiled plan), the QA gate (on the rendered timeline), the CLI and
+the reference table all use one definition:
+
+- **Speaker frame:** the speaker's camera is visible, unblurred, over at least half the frame. Not speaker: full-frame
+  b-roll (`br_*` clips), a designed scene (`sc_*` clips), a blurred backdrop (`blur` / `blur_dim`) under a card, an opaque
+  full-screen card (`text_card` other than style `clear`). Still speaker: picture-in-picture cards, a dimmed backdrop,
+  split screens, cut-outs (the person stays), every overlay graphic.
+- **Speaker share** = speaker frames / all frames.
+- **Longest talking-head stretch** = the longest run of consecutive speaker frames, in seconds. Jump cuts between speaker
+  shots don't break it (the viewer still sees a talking head).
+- **Picture cuts per minute:** the picture source changes: a cut between base shots (a seamless join of one take is not a
+  cut), or a cutaway's in / out. Base cuts hidden under a cutaway are not seen and don't count.
+- **Non-speaker shots by source:** count and seconds per source (scene, broll, backdrop_card, card), plus scene kinds.
+
+`reel coverage <project> [--json]` prints them against the project style's targets. `reel coverage --refs
+~/Downloads/reel-decode-*/decoded_timeline.json --write` measures the decoded references (their V1 talking-head track =
+speaker frames; their cuts/minute = the decode's PySceneDetect count) into `knowledge/coverage_refs.json`.
+
+The 4.2 "what wasn't checked" report shares the file (`coverage.report` / `lines`); the picture functions are separate
+(`picture_coverage`, `ref_coverage`, `targets`, `misses`, `gate`, `plan_issues`).
+
+### Reference table (`knowledge/coverage_refs.json`)
+
+| reference | style it informs | speaker share | longest talking head | cuts / min |
+|---|---|---|---|---|
+| cyberrshavkat | list-tips | 39 % | 3.00 s | 21.7 |
+| fardinpathan | creator-tutorial | 27 % | 4.34 s | 37.6 |
+| marcel_grauu | big-word | 18 % | 3.83 s | 41.4 |
+| david23garci | keyword-explainer | 76 % | 21.97 s | 16.1 |
+| digithronex | keyword-explainer | 78 % | 14.44 s | 12.4 |
+| shallu_nishapodcast | podcast-natural | 88 % | 13.40 s | 12.1 |
+
+The first three are the cut-away grammar; the last three keep the speaker on screen and layer graphics on them (or cut to
+listeners), so they set no coverage targets.
+
+### Targets (style fields `max_speaker_share`, `max_talking_head_s`, `min_cuts_per_min`)
+
+| style | speaker share ≤ | talking head ≤ | cuts / min ≥ | from |
+|---|---|---|---|---|
+| `list-tips` | 0.40 | 3.5 s | 20 | cyberrshavkat (39 %, 3.0 s, 21.7), with a little room on the stretch for podcast lines |
+| `creator-energetic` | 0.45 | 4.5 s | 22 | fardinpathan / marcel_grauu (18–27 %, 3.8–4.3 s, 38–41), loosened for podcast footage with no product screens |
+| default (no style) | — | — | — | no coverage rules, no scenes offered |
+
+## 3. Scenes: a picture source the engine can always draw
+
+`FinishPlan.scenes` (Claude writes them; typed, word-anchored, validated). Each is an **opaque 1080×1920 Remotion clip**
+on the picture track, not an overlay:
+
+- `type_scene`: kinetic big type: the 1–4 key words (said in the span) fill the frame in the display face, each drawn as a
+  faint outline from the cut in and filling with colour on the frame it is said; the whole line said builds underneath.
+- `list_scene`: a numbered list that builds as each point is said (reveal words), the current point bright.
+- `icon_scene`: 1–3 icons from the existing Lucide / Phosphor / Noto menu, each popping on its noun, plus a label.
+- `stat_scene`: a spoken number counting up inside a ring, landing on the word that says it (checked like a counter:
+  the number must be said).
+- `quote_scene`: the line in an italic serif, words fading up as said, key words swept with a hand-drawn marker.
+
+Every scene draws the words being said in its own type, so **the overlay captions are hidden over every scene**
+(`captions.hidden`, the motion track's mechanism): never doubled, and no caption-contrast failure on a light scene.
+
+**Design system:** the style's caption accent (after footage adaptation) and the answer / problem colours, three
+backgrounds (`dark`, `light`, `accent`), three faces (Anton display, Inter, Instrument Serif), all already registered
+(OFL fonts, Lucide / Phosphor / Noto icons): no new asset or font, so no new licence rows.
+
+**Pipeline:**
+```
+FinishPlan.scenes ──compile (reel.compile.scene_events)──► Timeline.designed (SceneEvent: frames, the words said with
+     │                                                      relative frames, key words, reveal / count frames, colours)
+     │                                                    + VideoClip sc_<id> over [start, end) + Asset scene_<id>
+     │                                                      uri = render/scenes/<sha256(props)[:20]>.mov
+     ▼
+render stage: scene_kit.ensure() → bundle the renderer once → render each missing file (composition `Scene`, ProRes 422 HQ,
+exactly its frames) → stamp it with the renderer's fingerprint → the base render lays sc_ clips over the cut like
+full-frame b-roll (never colour-corrected) → the voice underneath is untouched
+```
+- **Edges:** a scene starting ≤ 6 frames after a base cut starts on it; a speaker sliver under 12 frames before the next
+  cutaway is covered (the earlier scene runs on); a scene never runs into the next cutaway.
+- **Cache and staleness:** a scene's file is named by the hash of its render props (position in the reel excluded), so a
+  changed scene gets a new file name → the base's input hash changes → the base re-renders; an unchanged scene is a cache
+  hit. A renderer change re-renders every scene (stamp) and joins the base hashes only when the reel has scenes. An accent
+  adapted after compile re-names the file (`compile.scene_assets`). Overlay: the caption-hide windows change, so `rediff`
+  marks them.
+- **Sound:** scenes cue through the motion-cue path (`reel.motion.CUES`, mirrored in `kit/cues.ts`): a whoosh on the cut
+  in, a note per list point (rising), a tick per icon, a land on the last key word or the count (+ sparkle), a scratch per
+  quote mark. Same clash rule and the cue-under-speech loudness rule.
+- **Speaker picture-in-picture over a scene:** not built. `pips` exists, but it plays a b-roll file in a corner; a speaker
+  PiP would need the mezzanine cropped to the face and kept in sync across the jump cuts inside a scene's span.
+
+### Remotion practice followed (from the installed `remotion-best-practices`, `remotion-markup`, `remotion-captions` skills)
+
+The skill files carry no licence, so nothing is copied; our paraphrase is `knowledge/scene_kit_motion_rules.md`. In short:
+frame-driven `interpolate` / `spring` only (no CSS animation); seconds → frames with the composition's fps; entrances on a
+fast-start bezier (0.16, 1, 0.3, 1) or a well-damped spring, drifts on a symmetric ease; clamped interpolations; individual
+`scale` / `translate` / `rotate` properties; staggers anchored on the words that say each item; `fitText` with
+readability floors (≥ 64 px body, ≥ 120 px key words); layout inside the safe zone and a centred 820 px column; captions
+kept with their picture (each scene draws its own words, the overlay's are hidden); a never-still frame (drifting
+background, a 3.5 % push-in).
+
+## 4. The picture decision per line
+
+- **`FinishPlan.coverage`**: one entry per story item, in order: `{item, source: speaker | scene | broll | backdrop_card |
+  pip, shown_by: [ids], reason}`. The validator checks every line is there and that `shown_by` names elements of that
+  source on that line.
+- **Finish context** (styles with targets only, `reel.coverage_plan`): "Coverage: show each line": the rule (speaker for
+  the hook, emotional moments and the payoff; everything else cuts away; frame-checked stock on concrete nouns; scenes are
+  the guaranteed fallback), this reel's budget (speaker seconds allowed, lines longer than the stretch limit marked ⚠, the
+  cut count wanted), the reference rhythm of cyberrshavkat, and 11 said → shown pairs from the decodes. The default style
+  gets one neutral line ("leave `scenes` and `coverage` empty").
+- **Validator:** structure in `validate.validate_scenes` (anchors, lengths 1–6.5 s / list 10 s, never in the first second
+  or under a hook title, key words said in order, list / icon reveal words, real icon ids, a stat's {n} and spoken number,
+  nothing over a scene: no motion, graphic, b-roll, effect, cut-out, or transition at a cut it covers or touches; never
+  three scenes of one kind in a row). Then, on the **compiled** plan (`coverage_plan.coverage_issues`, the same metric as
+  the gate), misses of `max_speaker_share`, `max_talking_head_s` or `min_cuts_per_min` are errors whose fixes name the
+  stretch, its lines and words, how many cutaways it needs and the word to start the cutaway by.
+- **Measured misses on the last round are kept, not fatal:** if after the last fix round the only errors left are those
+  three coverage codes, the plan is accepted with them as warnings (logged as `softened` in `log/validation.jsonl`) and the
+  `coverage` QA gate reports the miss. Every other error still fails the paid run.
+- **QA gate `coverage` (warn)** on reels with a coverage style or scenes: the numbers against the style's targets.
+
+## 5. The creative critic (Reviewer, styles with `creative_review: true`)
+
+The Reviewer's call also returns `creative_summary` + `creative` notes (aspects: show_dont_tell, hook_visual,
+rhythm_variety, design_system, motion_quality, scene_fit, clutter), each with a timecode, the still or strip it rests on, a
+suggestion and `good` true/false. Its input adds the measured coverage, the scenes, the speaker stretches and the reference
+table. The notes go to `qa/creative.json` and `verdict.md`; they never join the verdict's reasons or the fix request, so
+they never trigger a revision (quality-harness v2). `qa/review.json` keeps the old `Review` schema; reels without the
+style send the old schema and prompt.
+
+## 6. Trial (unattended, 3 gold reels, brief `{"style": "list-tips", "language": "en"}`)
+
+_Filled in after the runs (see below)._
+
+## 7. What is still weak
+
+_Filled in after the runs._
+
+## 8. Before merging
+
+- **Paid re-runs:** `FinishPlan` gained `scenes` and `coverage` (left out of the JSON when empty, so old plans dump, digest
+  and compile byte-identically), but `schema(FinishPlan)` is in `_finish_hash`: every project re-runs its finish pass
+  once. Editing `list-tips.json` / `creator-energetic.json` re-runs those projects' finish pass too (house-style
+  fingerprint).
+- **QA:** `verdict.py` and `config.QA_GATES` changed (the `coverage` gate, the creative critic): every project's QA stage,
+  including its paid Reviewer call, re-runs once. Reels with a coverage style also hash the style, `coverage.py` and
+  `creative_critic.py` into QA.
+- **Unpaid re-renders:** `render.py` changed (`sc_` clips) → one base re-render per project; the renderer sources changed
+  (the `Scene` composition, `cues.ts`) → one overlay re-render per project; `motion.py` (cue table) → one recompile.
+- **Output unchanged** for plans without scenes: pinned against 0068ea8 by `test_a_plan_without_coverage_renders_byte_identical`
+  (timeline, digest, plan JSON, ffmpeg slice, base render command, overlay slice and props) and by the existing
+  `test_legacy_*` pins.
+- **Default finish context:** one neutral line about `scenes` / `coverage`.
+- **Name clash avoided:** the timeline field is `designed`, not `scenes` (that name is the perception scene-cut dict all
+  through the renderers); clip prefix `sc_`, asset prefix `scene_`.
+- **Likely conflicts:** `validate.py`, `compile.py`, `decide.py`, `stages/edit.py`, `schemas/plan.py` / `timeline.py`,
+  `verdict.py`, `styles.py`, the two style JSONs, `renderer/src/Root.tsx`, `kit/cues.ts` (all additive).

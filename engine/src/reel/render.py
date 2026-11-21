@@ -52,7 +52,7 @@ def unsupported(tl: Timeline) -> list[str]:
     """Timeline features this renderer cannot draw yet (each names the step that adds it)."""
     out = []
     for c in tl.video:
-        if not c.id.startswith(("v_", "br_")):
+        if not c.id.startswith(("v_", "br_", "sc_")):  # sc_ = a designed scene (reel.scene_kit), laid over the cut like full b-roll
             out.append(f"video clip {c.id}: unknown clip kind")
         elif not (0.25 <= c.speed <= 4.0):
             out.append(f"video clip {c.id}: speed {c.speed} outside 0.25–4×")
@@ -607,7 +607,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         args += ["-i", str(enhanced_voice[asset][0])]
     voice_src = {c.asset: voice_input.get(c.asset, audio_input[c.asset]) for c in base}
 
-    brolls = sorted((c for c in tl.video if c.id.startswith("br_")), key=lambda c: c.at_f)
+    brolls = sorted((c for c in tl.video if c.id.startswith(("br_", "sc_"))), key=lambda c: c.at_f)  # full b-roll and designed scenes
     broll_input: dict[str, int] = {}
     for c in brolls:
         uri = Path(tl.assets[c.asset].uri)
@@ -695,7 +695,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
             rt_in.append(f"[rt{k}]")
     graph.append("".join(concat_in) + f"concat=n={len(base)}:v=1:a=0[vcat]")
     graph += voice_track(voice_segs, total_samples, "vraw")
-    # full-frame b-roll: time-shifted to its slot and laid over the cut (the voice underneath is untouched)
+    # full-frame b-roll and designed scenes: time-shifted to their slot and laid over the cut (the voice underneath is untouched)
     cur = "vcat"
     for j, c in enumerate([] if audio_only else brolls):
         w, h = sizes[c.asset]

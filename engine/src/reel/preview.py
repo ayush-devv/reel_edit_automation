@@ -74,6 +74,8 @@ def trim(tl: Timeline, n: int) -> Timeline:
         "flashes": [f for f in tl.flashes if f.at_f + f.frames < n], "pips": cut(tl.pips, "start_f", "end_f"),
         "graphics": cut(tl.graphics, "start_f", "end_f"),
         "backdrops": cut(tl.backdrops, "start_f", "end_f"), "cutouts": cut(tl.cutouts, "start_f", "end_f"),  # P2
+        # coverage-first: a scene in the opening keeps its whole event (its file is the full scene; its clip is trimmed above)
+        "designed": [e for e in tl.designed if e.start_f < n],
         "motion": [m.model_copy(update={"boxes": [b.model_copy(update={"end_f": min(b.end_f, n)}) for b in m.boxes if b.start_f < n]})
                    for m in cut(tl.motion, "start_f", "end_f")]})
 
