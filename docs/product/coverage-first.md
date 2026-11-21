@@ -165,13 +165,84 @@ reels 2 and 3 were stopped before any Claude spend and everything re-ran from sc
 | A stack's 1.2 s minimum ran over the next scene's first frames (Reviewer minor) | `compile.clip_to_scenes` |
 | Kit: invisible quote marker on accent, small quote type, a list / icon scene that opens empty (critic notes) | kit polish (commit 0a19d87) |
 
-### Iteration 2 (code 08e159e, all three reels from scratch)
+A first iteration-2 launch (0a19d87) was stopped during perception to add the `clip_to_scenes` fix ($0.07 spent, one
+stock-scout call); it is not counted.
 
-_Filled in below after the runs._
+### Iteration 2 (code 08e159e, all three reels from scratch) and iteration 3 (code 7805740, reel 3 from scratch)
+
+Reel 3's iteration-2 run met every target but exposed one more engine bug (the source cut to the host 5 frames before a
+scene, so the host flashed before it: a Reviewer major) and a kit weakness (a 27-character kinetic_stack fitted below
+caption size on the payoff: a Reviewer major). Both were fixed with tests (7805740) and reel 3 re-ran from scratch. The
+counted runs: reels 1 and 2 from iteration 2 (08e159e), reel 3 from iteration 3 (7805740).
+
+| | speaker share | longest talking head | cuts / min (timeline) | cuts / min (detector on the file) | cutaways | verdict | Reviewer majors | fix rounds | Claude | wall | file | cue vs speech |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| **target (list-tips)** | **≤ 40 %** | **≤ 3.5 s** | **≥ 20** | | | | | | | | | |
+| Reel 1 · Huberman, happiness | **36 %** | **2.9 s** | **21.7** | 23.3 | 7 scenes, 1 b-roll | sendable | 0 | 1 | $1.80 | 43 min | 18 MB | −14.8 dB (−17.2…−11.5) |
+| Reel 2 · Huberman, GLP-1 | **29 %** | **3.1 s** | **25.2** | 23.8 | 8 scenes, 1 b-roll | hold | 1: an irrelevant stock b-roll | 1 | $1.69 | 43 min | 19 MB | −14.4 dB (−17.2…−11.1) |
+| Reel 3 · DOAC, Alzheimer's | **35 %** | **3.4 s** | **23.8** | 22.2 | 9 scenes | hold | 1: a stack hid 'pulls the trigger' | 2 | $1.92 | 23 min | 15 MB | −14.9 dB (−17.0…−8.8) |
+| P0 trial (same footage) | 100 % | 37.1 / 45.3 / 21.1 s | 9.7 / 13.2 / 11.4 | | none | | | | | | | |
+| cyberrshavkat (list-tips model) | 39 % | 3.0 s | | 21.7 | | | | | | | | |
+| fardinpathan / marcel_grauu | 27 % / 18 % | 4.3 / 3.8 s | | 37.6 / 41.4 | | | | | | | | |
+
+- **Gate: passed.** All three reels are under the speaker-share and talking-head targets and over the cut rate (measured
+  both on the timeline and by the shot detector on the rendered file), and no Reviewer issue is text over a face
+  (`caption_over_face`: 0 pages on all three). No plan needed its coverage misses softened.
+- **The holds** are the pre-existing `proof_words` gate (unconfirmed ASR words: "GLP", "Alzheimer's") on reels 2 and 3,
+  plus the two Reviewer majors above (neither about text over a face, and both §7 weak spots).
+- **Validator rounds:** no first finish plan passed. Reels 1 and 3 missed coverage (too much speaker; reel 3 also a
+  stretch over 3.5 s, then the cut rate in its second round); reel 2 named a wrong id in its coverage list and key words
+  that weren't said. All were fixed in 1–2 rounds by fixes that name the lines and words (iteration 1's reel 1: from 61 %
+  speaker with a 6.9 s stretch to 39 % in one round).
+- **Cost:** counted runs $5.41; all trial runs including iteration 1 ($2.28), the stopped launch ($0.07) and reel 3's
+  iteration 2 ($2.08) $9.84. Under the $3 per-reel stop throughout.
+- **Wall time** for iteration 2 is with three reels running in parallel on one Mac (mezzanine and render contend); reel
+  3's iteration 3 ran alone (23 min).
+- **Frames checked by eye** (stills at 70 % into every scene and between them, at phone size): every scene is legible,
+  no caption is doubled over a scene, no speaker sliver at a scene edge after the fixes.
+- **Creative critic** (taste notes, shown on the judge page): all three "close to the cyberrshavkat grammar" on coverage
+  and rhythm; the gaps it names are in §7 (type that restates the words instead of showing a picture, generic icons, the
+  list structure not carried through, the payoff told rather than shown).
+
+Owner judging page: `~/Downloads/reel-coverage-trial/judge.html` (each reel next to its P0 version and the reference,
+coverage numbers, the critic's notes, would post / wouldn't post with a reason, JSON export). Gallery section added to
+`~/Downloads/reel-gallery/index.html`.
 
 ## 7. What is still weak
 
-_Filled in after the runs._
+From the stills I checked, the Reviewer's issues and the creative critic's notes on the counted runs:
+
+- **Scenes look templated across reels.** Five layouts, one gold glow, the same entrance in every reel; a viewer who sees
+  two of these reels will recognise the kit. The references are hand-designed per line (floating UI cards, product
+  screens, a clock face, app-logo rings). Nothing here draws a picture of the *thing* beyond one line icon.
+- **Some lines don't suit any scene kind.** A guest introduction ("My guest today is Dr. Arthur Brooks") became a
+  type_scene of the name because the 3.5 s stretch limit pushed the last line off the speaker; the payoff should have
+  been on the speaker. "A third" was shown as the word THIRD, not as a fraction; "Alzheimer's", the answer, was said over
+  a list card and never shown (iteration 2). Emotional turns ("And that's a blessing") went to quote cards where the
+  style wants the face.
+- **Outline-first type waits too long** when the key word is said late in the span: 1.5–2 s of faint outline before it
+  fills (critic, reels 1 and 3). The context now asks for the scene to start ≤ 1 s before its first key word; the
+  validator doesn't enforce it.
+- **The icon scene's dashed placeholder ring** (added after iteration 1 so the layout is balanced from the cut in) read as
+  an empty placeholder for ~3 s when the noun came late (critic, reel 3 iteration 2).
+- **Two type languages:** italic-serif quotes next to condensed display type read as two systems (critic, reel 2).
+- **The list structure fades after the list scene:** the points' own lines don't come back to "1 / 2 / 3" markers the way
+  cyberrshavkat keeps counting (critic, reel 1).
+- **Stock b-roll on concrete nouns is not reliable yet:** a clip that passed the frame check (blurred tactile paving with
+  a blue smudge) landed on reel 2's key mechanism line (Reviewer major). Scenes carried 96 % of the cutaway time.
+- **Hook visual:** the opening second is still the speaker plus captions; nothing visual lands before the words
+  (critic, reel 2).
+- **Disk:** scene files are ProRes 422 HQ, ~35–80 MB each (~400–600 MB per reel) and are never cleaned; the cache is
+  keyed by props, so old versions pile up across revisions.
+- **A kinetic_stack hides the captions over its whole span** even when it shows one word of it: reel 3's payoff stack
+  'LIFESTYLE' hid 'pulls the trigger' (Reviewer major). P0 behaviour, not changed (the trial had used its three
+  iterations); the fix is to end a stack's caption-hide window at its last stack word.
+- **Inherited caption issues** (P0, not changed here): a joined word ('BODYCOMPOSITION'), a long one-word page past the
+  left safe margin, a `mark` sticker under a caption showing the same words.
+- **Mezzanine optimisation** (asked for by the coordinator, optional): not done. A 1080×1920 output crops a 1215×2160
+  window from the 4K source; a mezzanine scaled to 1920 high would make every punch-in (`punch_cap`) an upscale, so the
+  output would not be unchanged, and a `filter_version` bump would rebuild every project's mezzanine. The cheaper safe
+  win is the hardware ProRes encoder already supported (`--encoder prores_videotoolbox`), untested here.
 
 ## 8. Before merging
 
@@ -193,6 +264,11 @@ _Filled in after the runs._
   exact=True)`) for scenes and b-roll alike; reels without scenes keep the old graph, because a plan without coverage must
   render byte-identically (pinned). Switching every reel to the exact form is a one-word change (`exact=True`), a base
   re-render per b-roll project, and an update of the `LEGACY` pin for plan "b": recommended, as its own change.
+- **Validation changes for coverage styles only:** a kinetic_stack over 20 characters is refused (`validate_style`), and
+  the finish pass must give a coverage list. Cached plans whose only errors are the soft coverage codes stay valid
+  (`_finish_valid` ignores `decide.SOFT_LAST`), so a plan kept with a coverage miss never re-buys the finish pass.
+- **Trial code versions:** reels 1–2 were counted on 08e159e, reel 3 on 7805740; b28983d after them only moved the
+  stack rule behind coverage styles (list-tips behaves the same) and the cache-check fix.
 - **Default finish context:** one neutral line about `scenes` / `coverage`.
 - **Name clash avoided:** the timeline field is `designed`, not `scenes` (that name is the perception scene-cut dict all
   through the renderers); clip prefix `sc_`, asset prefix `scene_`.
