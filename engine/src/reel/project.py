@@ -24,7 +24,12 @@ def clip_infos(ws: Workspace) -> dict[str, ClipInfo]:
     for c in m["clips"]:
         mezz = ws.path("mezz", f"{c['id']}.mov")
         dur = probe(mezz).duration_s if mezz.exists() else c["probe"]["duration_s"]
-        out[c["id"]] = ClipInfo(id=c["id"], uri=str(mezz.relative_to(ws.root)), duration_us=int(round(dur * 1_000_000)))
+        v = (c.get("probe") or {}).get("video") or {}
+        w, h = int(v.get("display_width") or v.get("width") or 0), int(v.get("display_height") or v.get("height") or 0)
+        src_s, fps = float((c.get("probe") or {}).get("duration_s") or 0), float(v.get("nominal_fps") or 0)
+        size = int((c.get("probe") or {}).get("size_bytes") or 0)
+        bpp = round(size * 8 / src_s / (w * h * fps), 4) if size and src_s and w and h and fps else 0.0
+        out[c["id"]] = ClipInfo(id=c["id"], uri=str(mezz.relative_to(ws.root)), duration_us=int(round(dur * 1_000_000)), width=w, height=h, bpp=bpp)
     return out
 
 

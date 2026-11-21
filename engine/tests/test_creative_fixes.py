@@ -94,3 +94,81 @@ def test_without_a_style_nothing_changes():
     persona = FINISH_PERSONA.read_text()
     assert "with restraint" in persona and "beat map" not in persona  # the default register is untouched
     assert styles.Style(name="plain").editor_rules == [] and "## Editing rules" not in styles.pack_md(styles.Style(name="plain"))
+
+
+# ------------------------------------------------------------------ (f) picture: punch-in cap, deblock on compressed sources
+
+
+def test_punch_in_cap_follows_the_source_pixels():
+    from reel.compile import MAX_UPSCALE, ClipInfo, punch_cap
+
+    assert MAX_UPSCALE == 1.5
+    assert punch_cap(ClipInfo("c", "m", 1, width=2560, height=1440), 1080, 1920) == 1.125  # 1440p landscape: already 1.33×
+    assert punch_cap(ClipInfo("c", "m", 1, width=1920, height=1080), 1080, 1920) == 1.0  # 1080p landscape: no room at all
+    assert punch_cap(ClipInfo("c", "m", 1, width=3840, height=2160), 1080, 1920) == 1.688
+    assert punch_cap(ClipInfo("c", "m", 1, width=2160, height=3840), 1080, 1920) is None  # 4K portrait: above the validator's 2.0
+    assert punch_cap(ClipInfo("c", "m", 1), 1080, 1920) is None  # size unknown: no cap
+
+
+def test_compile_caps_punch_ins_and_leaves_unknown_sources_alone():
+    from fractions import Fraction
+
+    from reel import assets
+    from reel.compile import ClipInfo, compile_timeline
+    from reel.schemas.perception import Word, WordTable
+    from reel.schemas.plan import (CaptionPlan, Ease, FinishPlan, GradePlan, HookOption, HookTitle, KeepItem, MusicPlan, PunchIn,
+                                   StoryPlan)
+
+    text = "so the pursuit of pleasure is not the secret to happiness".split()
+    words = WordTable(words=[Word(i=i, clip="c01", text=t, start_us=500_000 + i * 400_000, end_us=800_000 + i * 400_000) for i, t in enumerate(text)])
+    item = KeepItem(id="k1", clip="c01", word_start=0, word_end=len(text) - 1, first_word="so", last_word="happiness", beat="hook", reason="r")
+    story = StoryPlan(genre="genre.podcast_clip", summary="s", hook_options=[HookOption(id="h", item="k1", rank=1, reason="r")], hook="h",
+                      items=[item], knowledge_used=[])
+    fin = FinishPlan(hook_title=HookTitle(text="", style="card", reason="r"), grade=GradePlan(look="none", strength=0, reason="r"),
+                     punch_ins=[PunchIn(id="p1", item="k1", at_word=4, scale=1.25, ramp_frames=0, ease=Ease.hold, reason="r")], speeds=[],
+                     transitions=[], captions=CaptionPlan(family="bold_pop", tokens=[], emphasis_words=[], script="latin", reason="r"), sfx=[],
+                     music=MusicPlan(track="none", gain_db=-18, duck_db=12, reason="r"), broll=[], knowledge_used=[])
+
+    def top(clip):
+        tl = compile_timeline(story, fin, words, {"c01": clip}, Fraction(30), assets.load())
+        return max(k.v for c in tl.video for k in c.scale)
+
+    assert top(ClipInfo("c01", "mezz/c01.mov", 10_000_000, width=2560, height=1440)) == 1.125
+    assert top(ClipInfo("c01", "mezz/c01.mov", 10_000_000)) == 1.25
+
+
+def test_deblock_only_on_heavily_compressed_sources(monkeypatch, tmp_path):
+    from reel import render
+    from reel.schemas.timeline import Asset, AssetKind, AudioClip, Provenance, Timeline, VideoClip
+
+    assert render.needs_deblock(0.015) and not render.needs_deblock(0.2) and not render.needs_deblock(0.0)
+    monkeypatch.setattr(render, "source_size", lambda p: (2560, 1440))
+    prov = Provenance(item="k1", words=[0, 0])
+    tl = Timeline(fps="30/1", width=1080, height=1920, duration_f=60,
+                  assets={a: Asset(id=a, kind=AssetKind.video, uri=f"mezz/{a}.mov") for a in ("c01", "c02")},
+                  video=[VideoClip(id="v_k1", asset="c01", at_f=0, dur_f=30, src_in_us=0, src_out_us=1_000_000, src=prov),
+                         VideoClip(id="v_k2", asset="c02", at_f=30, dur_f=30, src_in_us=0, src_out_us=1_000_000, src=prov)],
+                  audio=[AudioClip(id="a_k1", asset="c01", at_f=0, dur_f=30, role="voice", src=prov),
+                         AudioClip(id="a_k2", asset="c02", at_f=30, dur_f=30, role="voice", src=prov)])
+    graph = lambda **kw: render.build_command(tl, tmp_path, tmp_path / "o.mov", finish_audio=False, **kw)[  # noqa: E731
+        render.build_command(tl, tmp_path, tmp_path / "o.mov", finish_audio=False, **kw).index("-filter_complex") + 1]
+    g = graph(deblock={"c01"})
+    assert g.count(render.DEBLOCK) == 1 and g.index(render.DEBLOCK) < g.index("[g0]") < g.index("[1:v]")  # clip 1 only, before its scale
+    assert render.DEBLOCK not in graph()  # default: unchanged
+
+
+def test_clip_infos_measure_the_source_bitrate(tmp_path):
+    import json
+
+    from reel import project
+    from reel.workspace import Workspace
+
+    ws = Workspace.create(tmp_path / "p")
+    probe = {"duration_s": 94.4944, "size_bytes": 19_698_172,  # the gold reel's YouTube copy
+             "video": {"display_width": 2560, "display_height": 1440, "nominal_fps": 29.97003}}
+    ws.path("source", "manifest.json").write_text(json.dumps({"clips": [{"id": "c01", "probe": probe}]}))
+    c = project.clip_infos(ws)["c01"]
+    assert (c.width, c.height) == (2560, 1440) and 0.014 < c.bpp < 0.016
+    from reel import render
+
+    assert render.needs_deblock(c.bpp)

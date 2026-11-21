@@ -58,6 +58,23 @@ class ClipInfo:
     id: str
     uri: str  # mezzanine path relative to the workspace
     duration_us: int
+    width: int = 0  # source picture size (0 = unknown: no punch-in cap)
+    height: int = 0
+    bpp: float = 0.0  # source bits per pixel per frame (0 = unknown); low = a heavily compressed copy
+
+
+MAX_UPSCALE = 1.5  # a punch-in never enlarges the source's own pixels more than this, crop to the output included
+
+
+def punch_cap(clip: ClipInfo | None, width: int, height: int) -> float | None:
+    """The largest punch-in scale this source takes (docs/product/creative-fixes.md §f): the vertical crop of a 1440p
+    landscape copy is already a 1.33× upscale, so a 1.25 punch-in magnified its compression blocks 1.67×. None = no cap
+    (size unknown, or the cap is above the validator's 2.0)."""
+    if not clip or not clip.width or not clip.height:
+        return None
+    cover = max(width / clip.width, height / clip.height)
+    cap = round(max(1.0, MAX_UPSCALE / cover), 3)
+    return cap if cap < 2.0 else None
 
 
 class CompileError(ValueError):
@@ -861,17 +878,19 @@ def compile_timeline(
                 continue
             if ps or carried != 1.0:
                 clip.scale.append(Keyframe(f=0, v=carried, ease=Ease.hold))
+            cap = punch_cap(clips.get(clip.asset), width, height)
             for p in ps:
+                scale = min(p.scale, cap) if cap else p.scale  # within what the source's pixels allow
                 k = word_out_frame(by[p.at_word], p.item) - clip.at_f
                 if clip.scale and clip.scale[-1].f > k:  # the previous ramp is still running: stop it where it is now
                     a, b = clip.scale[-2], clip.scale[-1]
                     t = (k - a.f) / max(1, b.f - a.f)
                     clip.scale[-1] = Keyframe(f=k, v=round(a.v + (b.v - a.v) * _ease_value(b.ease, t), 4), ease=b.ease)
                 if p.ramp_frames == 0:
-                    clip.scale.append(Keyframe(f=k, v=p.scale, ease=Ease.hold))
+                    clip.scale.append(Keyframe(f=k, v=scale, ease=Ease.hold))
                 else:
                     clip.scale.append(Keyframe(f=k, v=clip.scale[-1].v, ease=p.ease))
-                    clip.scale.append(Keyframe(f=min(k + p.ramp_frames, clip.dur_f), v=p.scale, ease=p.ease))
+                    clip.scale.append(Keyframe(f=min(k + p.ramp_frames, clip.dur_f), v=scale, ease=p.ease))
             if clip.scale:
                 carried = clip.scale[-1].v
 

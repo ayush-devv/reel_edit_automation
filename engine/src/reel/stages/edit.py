@@ -413,7 +413,7 @@ def _render_hash(ctx: StageContext) -> str:
                         "code": _render_code_fp(),
                         "broll": _fp(ctx, "broll/index.json"),
                         "voice": [_fp(ctx, "perception/voice_enhance.json"), *(_fp(ctx, str(p.relative_to(ctx.ws.root))) for p, _g in enhanced_voice(ctx).values())],
-                        "mezz": _mezz_fps(ctx), "v": VERSION, "crf": render.CRF,
+                        "mezz": _mezz_fps(ctx), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx),
                         **({"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {})})  # 3c.1; off: old hashes unchanged
 
 
@@ -474,7 +474,7 @@ def _video_fp(ctx: StageContext, tl: Timeline) -> str:
     beauty = {"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {}  # off: old fingerprints unchanged
     return hash_inputs({**beauty, "timeline": d, "faces": _fp(ctx, "perception/faces.json"), "scenes": _fp(ctx, "perception/scenes.json"),
                         "speakers": _fp(ctx, "perception/speakers.json"), "broll": _fp(ctx, "broll/index.json"), "mezz": _mezz_fps(ctx),
-                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF})
+                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx)})
 
 
 def _beauty_code() -> str:
@@ -491,6 +491,19 @@ def _beauty_mode(ctx: StageContext) -> str:
                        beauty.project_override(ctx.ws.root))
 
 
+def deblock_clips(ctx: StageContext) -> set[str]:
+    """Source clips so compressed that their blocks show once cropped and scaled (render.needs_deblock)."""
+    try:
+        return {cid for cid, c in project.clip_infos(ctx.ws).items() if render.needs_deblock(c.bpp)}
+    except (OSError, KeyError, ValueError):
+        return set()
+
+
+def _deblock_key(ctx: StageContext) -> dict:
+    d = deblock_clips(ctx)
+    return {"deblock": sorted(d)} if d else {}  # none: the hash keys are as before
+
+
 def _render(ctx: StageContext) -> dict:
     licence_gate(ctx)  # never spend a render on a reel that can't be delivered
     ev = enhanced_voice(ctx)
@@ -501,7 +514,7 @@ def _render(ctx: StageContext) -> dict:
     video_fp = _video_fp(ctx, tl)
     prev = (_read_json(ctx, "render", "base.meta.json") or {}).get("video_fp")
     meta_file.unlink(missing_ok=True)  # written again only after a successful render: never describes a half-written base
-    common = dict(room_tone=rt, stems_dir=ctx.ws.path("render", "stems"), enhanced_voice=ev, faces=_faces(ctx),
+    common = dict(room_tone=rt, stems_dir=ctx.ws.path("render", "stems"), enhanced_voice=ev, faces=_faces(ctx), deblock=deblock_clips(ctx),
                   scenes=_read_json(ctx, "perception", "scenes.json"), speakers=_speakers(ctx))
     meta = None
     if prev == video_fp and base.exists():  # only the sound changed (music, SFX, gains, ducking): keep the picture

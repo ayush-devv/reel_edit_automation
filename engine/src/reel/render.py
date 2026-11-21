@@ -30,7 +30,14 @@ from reel.schemas.timeline import Keyframe, Timeline, VideoClip
 from reel.workspace import tmp_path_for
 
 EDGE_FADE_S = 0.005
-XFADE_HALF = round(0.0075 * AUDIO_RATE)  # half of the 15 ms equal-power crossfade at a real cut, in samples
+XFADE_HALF = round(0.0075 * AUDIO_RATE)
+LOW_BPP = 0.05  # below this many bits per pixel per frame a source is a heavily compressed copy: deblock it
+DEBLOCK = "deblock=filter=weak:block=8"  # at source resolution, before the crop and scale magnify the blocks
+
+
+def needs_deblock(bpp: float) -> bool:
+    """A YouTube 1440p copy carries ≈ 0.015 bpp; camera and phone originals ≈ 0.2 and more (0 = unknown: never)."""
+    return 0 < bpp < LOW_BPP  # half of the 15 ms equal-power crossfade at a real cut, in samples
 CRF = 16
 MUSIC_FADE_IN_S = 0.5
 MUSIC_FADE_OUT_S = 1.5
@@ -543,7 +550,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
                   room_tone: dict[str, tuple[int, int, float]] | None = None, finish_audio: bool = True,
                   luts: dict[str, Path] | None = None, stems_dir: Path | None = None, scenes: dict | None = None,
                   enhanced_voice: dict[str, tuple[Path, float]] | None = None, speakers: dict | None = None,
-                  audio_only: Path | None = None) -> list[str]:
+                  audio_only: Path | None = None, deblock: set[str] | None = None) -> list[str]:
     """`room_tone`: per mezzanine asset, the (start_us, end_us, dBFS) stretch to loop under its segments.
     `enhanced_voice`: per mezzanine asset, (sample-aligned 48 kHz voice file, room-tone gain dB) — the
     voice role reads that file; room tone still loops the mezzanine's own audio, at that gain.
@@ -653,7 +660,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         if audio_only:
             graph.append(f"color=c=black:s=16x16:r={fps.numerator}/{fps.denominator},trim=end_frame={c.dur_f},setpts=PTS-STARTPTS[v{k}]")
         else:
-            graph.append(f"[{k}:v]{timing},"
+            graph.append(f"[{k}:v]{timing},{DEBLOCK + ',' if c.asset in (deblock or ()) else ''}"
                          f"{_geometry(cz, w, h, tl.width, tl.height, fps, clip_shots(c, fps, faces, scenes, (w, h), (tl.width, tl.height), speakers), (luts or {}).get(c.asset), tag=str(k))},setsar=1[g{k}]")
             graph += transition_graph(k, f"g{k}", f"v{k}", c, head, tail, tl.width, tl.height, fps)
         a = voice.get(c.id[2:])
@@ -776,11 +783,12 @@ def render_base_audio(tl: Timeline, root: Path, out: Path, *, room_tone: dict[st
 def render_base(tl: Timeline, root: Path, out: Path, *, faces: dict | None = None,
                 room_tone: dict[str, tuple[int, int, float]] | None = None, finish_audio: bool = True,
                 luts: dict[str, Path] | None = None, stems_dir: Path | None = None, scenes: dict | None = None,
-                enhanced_voice: dict[str, tuple[Path, float]] | None = None, speakers: dict | None = None) -> dict:
+                enhanced_voice: dict[str, tuple[Path, float]] | None = None, speakers: dict | None = None,
+                deblock: set[str] | None = None) -> dict:
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = tmp_path_for(out)
     cmd = build_command(tl, root, tmp, faces=faces, room_tone=room_tone, finish_audio=finish_audio, luts=luts, stems_dir=stems_dir,
-                        scenes=scenes, enhanced_voice=enhanced_voice, speakers=speakers)
+                        scenes=scenes, enhanced_voice=enhanced_voice, speakers=speakers, deblock=deblock)
     t0 = time.time()
     tools.run(cmd)
     tmp.replace(out)
