@@ -88,6 +88,151 @@ def test_legacy_overlay_slice_byte_identical():
 LEGACY_OVERLAY = [["867edf61f45346b5", "ae82b3856fd11268"], ["0b440c2c624b9692", "f9ee863824b24a31"]]
 
 
+# ------------------------------------------------------------------ schema, compile, validation, styles
+
+
+def _codes(issues):
+    return [i.code for i in issues]
+
+
+def _cut(id_, item, a, b, bg="gradient", **kw):
+    from reel.schemas.plan import Cutout, CutoutBackground
+
+    base = dict(id=id_, item=item, from_word=a, to_word=b, background=CutoutBackground(bg), asset="", color="", text="", reason="r")
+    return Cutout(**(base | kw))
+
+
+def _card(id_, item, a, b, kind="text_card", style="clear", backdrop="blur_dim"):
+    from reel.schemas.plan import Backdrop, Graphic, GraphicKind
+
+    return Graphic(id=id_, kind=GraphicKind(kind), item=item, from_word=a, to_word=b, text="Save ten percent", emoji="", value=0, style=style,
+                   position="", x=-1, y=-1, reason="r", backdrop=Backdrop(backdrop))
+
+
+def test_new_fields_stay_out_of_old_plans_and_are_required_for_claude():
+    from reel import decide
+    from reel.schemas.plan import FinishPlan
+
+    fin = _finish(transitions=[_t("t1", "k01", "whip")], graphics=[_card("g1", "k02", 19, 21, style="dark", backdrop="none")])
+    d = fin.model_dump(mode="json")
+    assert "cutouts" not in d and "intensity" not in d["transitions"][0] and "color" not in d["transitions"][0] and "backdrop" not in d["graphics"][0]
+    assert FinishPlan.model_validate(d) == fin  # an old plan loads unchanged
+    sch = decide.schema(FinishPlan)
+    assert "cutouts" in sch["required"]
+    assert {"intensity", "color"} <= set(sch["$defs"]["Transition"]["required"])
+    assert "backdrop" in sch["$defs"]["Graphic"]["required"] and "backdrop" in sch["$defs"]["Motion"]["required"]
+    assert set(sch["$defs"]["Cutout"]["required"]) == {"id", "item", "from_word", "to_word", "background", "asset", "color", "text", "reason"}
+
+
+def test_compile_carries_transitions_backdrops_and_cutouts():
+    fin = _finish(transitions=[Transition(id="t1", after_item="k01", type=TransitionType.light_leak, frames=12, intensity=0.8, color="#FF3D6E", reason="r"),
+                               Transition(id="t2", after_item="k02", type=TransitionType.flash, frames=6, color="#00AAFF", reason="r")],
+                  graphics=[_card("g1", "k02", 19, 22)],
+                  cutouts=[_cut("c1", "k03", 1, 4, text="ONE TRICK"), _cut("c2", "k02", 18, 21, bg="broll", asset="br_city")],
+                  punch_ins=[])
+    tl = compile_timeline(_story(STORY5), fin, WORDS, CLIPS, FPS, IDX)
+    (t1,) = tl.transitions
+    assert (t1.type.value, t1.intensity, t1.color) == ("light_leak", 0.8, "#FF3D6E") and tl.flashes[0].color == "#00AAFF"
+    (bd,) = tl.backdrops
+    g = next(g for g in tl.graphics if g.id == "g1")
+    assert (bd.start_f, bd.end_f, bd.mode) == (g.start_f, g.end_f, "blur_dim") and 1 <= bd.ramp_f <= 8
+    c1, c2 = sorted(tl.cutouts, key=lambda c: c.id)
+    assert c1.background == "gradient" and c1.color and c1.color2
+    # c2 starts on its line's first word, right after the light leak's cut: clamped clear of the transition window
+    assert c2.start_f >= t1.at_f + (t1.frames - t1.frames // 2) + 1 and c2.asset == "br_city" and "br_city" in tl.assets
+    (beh,) = [t for t in tl.titles if t.role == "cutout"]
+    assert (beh.id, beh.text, beh.layer, beh.start_f, beh.end_f) == ("cutout_c1", "ONE TRICK", "behind", c1.start_f, c1.end_f)
+    from reel.schemas.timeline import FFMPEG_FIELDS, Timeline
+
+    assert {"backdrops", "cutouts"} <= set(part(tl, FFMPEG_FIELDS)) and Timeline.model_validate_json(tl.model_dump_json()) == tl
+
+
+def test_validator_refuses_designed_transitions_off_real_cuts():
+    from reel.validate import validate_finish
+
+    one_take = [_item("k01", "c01", 7, 13, "hook"), _item("k02", "c01", 14, 16), _item("k03", "c02", 18, 22)]
+    story = _story(one_take)
+    lk = lambda after, **kw: Transition(id=f"t{after}", after_item=after, type=TransitionType.light_leak, frames=kw.get("frames", 12),  # noqa: E731
+                                        intensity=kw.get("i", 0.7), color=kw.get("color", ""), reason="r")
+    assert "fx_not_a_cut" in _codes(validate_finish(_finish(transitions=[lk("k01")]), story, WORDS, IDX))
+    assert "fx_not_a_cut" not in _codes(validate_finish(_finish(transitions=[lk("k02")]), story, WORDS, IDX))
+    bad = _codes(validate_finish(_finish(transitions=[lk("k02", frames=30, i=0.05, color="orange")]), story, WORDS, IDX))
+    assert {"fx_frames", "fx_intensity", "bad_color"} <= set(bad)
+    # an old whip at the same one-take boundary is not touched by the new rules (cached plans stay valid)
+    assert not [c for c in _codes(validate_finish(_finish(transitions=[_t("t1", "k01", "whip")]), story, WORDS, IDX)) if c.startswith("fx_")]
+    # under full-frame b-roll
+    br = Broll(id="b1", asset="br_city", item="k02", from_word=14, to_word=16, mode="full", reason="r")
+    assert "fx_under_broll" in _codes(validate_finish(_finish(transitions=[lk("k02")], broll=[br]), story, WORDS, IDX))
+
+
+def test_validator_rules_for_backdrops_and_cutouts():
+    from reel.validate import validate_finish
+
+    story = _story(STORY5)
+    v = lambda **kw: _codes(validate_finish(_finish(**kw), story, WORDS, IDX))  # noqa: E731
+    assert "backdrop_kind" in v(graphics=[_card("g1", "k02", 19, 21, kind="callout", style="circle")])
+    assert "clear_needs_backdrop" in v(graphics=[_card("g1", "k02", 19, 21, backdrop="none")])
+    assert "backdrop_hidden" in v(graphics=[_card("g1", "k02", 19, 21, style="dark")])
+    assert not [c for c in v(graphics=[_card("g1", "k02", 19, 21)]) if "backdrop" in c]
+    assert "cutout_in_hook" in v(cutouts=[_cut("c1", "k01", 7, 10)])
+    assert "cutout_in_hook" not in v(cutouts=[_cut("c1", "k03", 1, 4)])
+    assert "cutout_length" in v(cutouts=[_cut("c1", "k03", 1, 1)])
+    assert "cutout_overlap" in v(cutouts=[_cut("c1", "k03", 1, 4)], effects=[_e("e1", "shake", "k03", 2, 3)])
+    assert "cutout_does_nothing" in v(cutouts=[_cut("c1", "k03", 1, 4, bg="original")])
+    assert "unknown_broll" in v(cutouts=[_cut("c1", "k03", 1, 4, bg="broll", asset="nope")])
+    assert "cutout_text_too_long" in v(cutouts=[_cut("c1", "k03", 1, 4, text="far too many words behind his head")])
+    assert "too_many_fx" in v(cutouts=[_cut(f"c{k}", it, a, b) for k, (it, a, b) in enumerate([("k02", 18, 21), ("k03", 1, 4), ("k04", 23, 26), ("k05", 14, 16)])])
+
+
+def test_cutouts_need_one_face_in_perception(tmp_path):
+    from reel.validate import cutout_face_issues
+    from reel.workspace import Workspace
+
+    ws = Workspace.create(tmp_path / "p")
+    by = WORDS.by_index()
+    samples = [{"t_us": t, "faces": [{"x": 0.4}] if t < by[2].start_us else [{"x": 0.2}, {"x": 0.7}]} for t in range(0, 3_000_000, 200_000)]
+    ws.path("perception", "faces.json").write_text(json.dumps({"c01": {"samples": samples}}))
+    fin = _finish(cutouts=[_cut("c1", "k03", 1, 4)])
+    assert _codes(cutout_face_issues(ws, fin, _story(STORY5), WORDS)) == ["cutout_needs_one_person"]
+    samples = [{"t_us": t, "faces": [{"x": 0.4}]} for t in range(0, 3_000_000, 200_000)]
+    ws.path("perception", "faces.json").write_text(json.dumps({"c01": {"samples": samples}}))
+    assert cutout_face_issues(ws, fin, _story(STORY5), WORDS) == []
+    assert cutout_face_issues(ws, _finish(), _story(STORY5), WORDS) == []  # nothing to read without cut-outs
+
+
+def test_style_caps_and_the_finish_context_lines():
+    from reel import fx, styles
+    from reel.validate import fx_style_issues
+
+    lt = styles.load("list-tips")
+    assert lt.fx_max and set(lt.fx_max) <= set(fx.FX_KEYS)
+    two_leaks = _finish(transitions=[Transition(id=f"t{k}", after_item=a, type=TransitionType.light_leak, frames=12, intensity=0.7, reason="r")
+                                     for k, a in enumerate(("k01", "k03"))])
+    assert _codes(fx_style_issues(two_leaks, lt)) == ["style_fx_max"]  # list-tips: one light leak per reel
+    assert fx_style_issues(two_leaks, None) == [] and fx_style_issues(two_leaks, styles.Style(name="plain")) == []
+    no_style = fx.context_lines(None)
+    assert len(no_style) == 1 and "intensity` 0" in no_style[0]
+    lines = "\n".join(fx.context_lines(lt.fx_max))
+    assert "light_leak" in lines and "zoom_blur" in lines and "backdrop" in lines and "cutouts" in lines
+    assert styles.Style(name="x").fx_max == {} and "fx_max" not in styles.pack_md(styles.Style(name="x", look="clean"))
+    with pytest.raises(ValueError):
+        styles.Style(name="x", fx_max={"lens_flare": 1})
+
+
+def test_preview_and_story_edits_carry_cutouts():
+    from reel import preview, story_edit
+
+    fin = _finish(cutouts=[_cut("c1", "k03", 1, 4)], graphics=[_card("g1", "k02", 19, 22)], punch_ins=[])
+    tl = compile_timeline(_story(STORY5), fin, WORDS, CLIPS, FPS, IDX)
+    short = preview.trim(tl, tl.cutouts[0].start_f + 2) if hasattr(preview, "trim") else None
+    if short is not None:
+        assert short.cutouts[0].end_f == tl.cutouts[0].start_f + 2
+    _s, f2, rep = story_edit.reorder(_story(STORY5), fin, ["k01", "k02", "k04", "k05"])
+    assert f2.cutouts == [] and rep["removed"]["cutouts"] == 1
+    _s, f3, _r = story_edit.cut_words(_story(STORY5), fin, "k03", [[0, 0]], WORDS)
+    assert f3.cutouts[0].item == "k03"
+
+
 # ------------------------------------------------------------------ real renders (short synthetic fixture)
 
 from test_finishing import FPS as RFPS, READY, _decode, _two_cuts  # noqa: E402
@@ -226,3 +371,96 @@ def test_audio_only_rerender_with_fx_needs_no_extra_inputs(mezz_root, tmp_path):
     render.render_base(tl, mezz_root, base, finish_audio=False)
     meta = render.render_base_audio(tl, mezz_root, base, finish_audio=False)
     assert meta["audio_only"] and meta["frames"] == tl.duration_f
+
+
+def _ellipse_segmenter(empty: bool = False):
+    """A stand-in matte model: a centred ellipse (or nothing), so the pass is tested without model weights."""
+    def seg(frames):
+        h, w = frames[0].shape[:2]
+        yy, xx = np.mgrid[0:h, 0:w]
+        m = (((xx - w / 2) / (w * 0.3)) ** 2 + ((yy - h * 0.45) / (h * 0.3)) ** 2 <= 1).astype(np.float32)
+        return [m * 0 if empty else m for _ in frames]
+    seg.name = "ellipse"
+    return seg
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_cutout_pass_replaces_the_background_only_inside_its_window(mezz_root, tmp_path):
+    import shutil
+
+    from reel import cutout, tools
+    from reel.schemas.timeline import CutoutEvent
+
+    plain = _render(mezz_root, "plain")
+    base = tmp_path / "render" / "base.mov"
+    base.parent.mkdir()
+    shutil.copyfile(plain, base)
+    tl = _tl(cutouts=[CutoutEvent(id="c1", start_f=40, end_f=64, background="color", color="#2040C0")])
+    meta = cutout.apply(tl, base, mezz_root, face_spans=[{"start_f": 0, "end_f": 80, "box": {"x": 0.4, "y": 0.3, "w": 0.2, "h": 0.2}}],
+                        segment=_ellipse_segmenter())
+    (w,) = meta["windows"]
+    assert w["applied"] and w["face_inside"] == 1.0 and (base.parent / "mattes" / "c1.mkv").exists()
+    assert len(tools.ffprobe_frame_times(base)) == tl.duration_f
+    assert np.array_equal(_decode(base), _decode(plain))  # the audio is remuxed untouched
+    a, b = _frames(base, [30, 39, 50, 64, 70]), _frames(plain, [30, 39, 50, 64, 70])
+    for f in (30, 39, 64, 70):
+        assert np.abs(a[f] - b[f]).max() <= 2, f
+    corner, centre = a[50][10:40, 10:40], a[50][200:280, 120:150]
+    assert abs(corner[..., 2].mean() - 0xC0 * 0.95) < 30 and corner[..., 0].mean() < 60  # the new background (vignette-free here)
+    assert np.abs(centre - b[50][200:280, 120:150]).mean() < 6  # the person (inside the matte) untouched
+    assert cutout.gate_result(base.parent).ok
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_composite_lays_several_behind_windows(mezz_root, tmp_path, monkeypatch):
+    """Two behind-the-speaker windows: words show where the matte says background, the person stays where it says person."""
+    from reel import mix
+
+    monkeypatch.setattr(mix, "check_delivery", lambda m: [])  # synthetic beeps: loudness is not what this tests
+    from reel import overlay, tools
+
+    plain = _render(mezz_root, "plain")
+    tl = _tl()
+    n = tl.duration_f
+
+    def mov(name, src, frames, pix="yuva444p10le", codec=("-c:v", "prores_ks", "-profile:v", "4444")):
+        out = tmp_path / name
+        tools.ffmpeg(["-y", "-f", "lavfi", "-i", f"{src}:s=1080x1920:r=25:d={frames / 25}", "-frames:v", str(frames), "-vf", f"format={pix}", *codec, str(out)])
+        return out
+
+    ov = tmp_path / "ov.mov"  # a fully transparent overlay (the alpha must be chosen at the source)
+    tools.ffmpeg(["-y", "-f", "lavfi", "-i", f"color=c=black@0.0:s=1080x1920:r=25:d={n / 25},format=rgba", "-frames:v", str(n),
+                  "-c:v", "prores_ks", "-profile:v", "4444", "-pix_fmt", "yuva444p10le", str(ov)])
+    layer = mov("layer.mov", "color=c=red", 20)  # each window is 20 frames, like its rendered behind layer
+    black = mov("m_black.mkv", "color=c=black", 20, pix="gray", codec=("-c:v", "ffv1"))
+    white = mov("m_white.mkv", "color=c=white", 20, pix="gray", codec=("-c:v", "ffv1"))
+    out = tmp_path / "final.mp4"
+    overlay.composite(tl, plain, ov, out, behind=[{"layer": layer, "matte": black, "start_f": 5, "end_f": 25},
+                                                   {"layer": layer, "matte": white, "start_f": 45, "end_f": 65}])
+    a, b = _frames(out, [2, 15, 50, 70]), _frames(plain, [2, 15, 50, 70])
+    assert a[15][..., 0].mean() > 200 and a[15][..., 1].mean() < 60  # window 1: no person anywhere → the words (red) show
+    for f in (2, 50, 70):  # outside the windows, and window 2 (all person): the base
+        assert np.abs(a[f] - b[f]).mean() < 4, f
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_a_bad_matte_is_refused_and_the_line_stays_as_shot(mezz_root, tmp_path):
+    import shutil
+
+    from reel import cutout
+    from reel.schemas.timeline import CutoutEvent
+
+    plain = _render(mezz_root, "plain")
+    base = tmp_path / "render" / "base.mov"
+    base.parent.mkdir()
+    shutil.copyfile(plain, base)
+    before = base.read_bytes()
+    meta = cutout.apply(_tl(cutouts=[CutoutEvent(id="c1", start_f=40, end_f=64, background="gradient")]), base, mezz_root,
+                        segment=_ellipse_segmenter(empty=True))
+    assert not meta["windows"][0]["applied"] and "fills 0%" in meta["windows"][0]["why"]
+    assert base.read_bytes() == before
+    g = cutout.gate_result(base.parent)
+    assert not g.ok and g.gate == "cutout_matte" and "c1" in g.detail

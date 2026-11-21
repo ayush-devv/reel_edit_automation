@@ -12,6 +12,7 @@ import math
 import os
 import shutil
 import time
+from fractions import Fraction
 from pathlib import Path
 
 from reel import config, mix, render, tools
