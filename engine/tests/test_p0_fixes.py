@@ -200,3 +200,62 @@ def test_a_list_point_on_a_reaction_cutaway_is_refused_with_the_next_word_named(
     assert f"word {nxt}" in issue.fix or "own shot" in issue.fix
     assert validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, {by[w].clip: [t - 300_000, t + 2_700_000]}) == []  # a real shot
     assert validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, None) == []
+
+
+
+# ------------------------------------------------------------------ probing without decoding (the trial's slow stages)
+
+
+def _frames_decoded(path) -> list[float]:
+    out = subprocess.run([config.ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-show_entries", "frame=pts_time", "-of", "csv=p=0",
+                          str(path)], capture_output=True, text=True, check=True).stdout
+    return [float(x.strip().rstrip(",")) for x in out.splitlines() if x.strip().rstrip(",") not in ("", "N/A")]
+
+
+@pytest.mark.parametrize("codec", [["-c:v", "libx264", "-bf", "3", "-g", "12", "-pix_fmt", "yuv420p"], ["-c:v", "prores_ks", "-profile:v", "2"]],
+                         ids=["h264_bframes", "prores"])
+def test_packet_times_and_counts_match_the_decoded_frames(tmp_path, codec):
+    from reel import tools
+
+    out = tmp_path / ("clip.mp4" if "libx264" in codec else "clip.mov")
+    subprocess.run([config.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=30000/1001:d=3",
+                    *codec, str(out)], check=True)
+    if "libx264" in codec:  # the fixture really has B-frames, stored out of presentation order
+        raw = subprocess.run([config.ffprobe_path(), "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time", "-of", "csv=p=0",
+                              str(out)], capture_output=True, text=True, check=True).stdout.split()
+        assert [float(x) for x in raw] != sorted(float(x) for x in raw)
+    decoded = _frames_decoded(out)
+    assert tools.ffprobe_frame_times(out) == pytest.approx(sorted(decoded))
+    assert tools.ffprobe_frame_count(out) == len(decoded) == 90
+
+
+def test_probes_are_cached_per_path_size_and_mtime(tmp_path, monkeypatch):
+    import os
+
+    from reel import tools
+
+    out = tmp_path / "c.mov"
+    subprocess.run([config.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=30:d=1",
+                    "-c:v", "prores_ks", str(out)], check=True)
+    assert tools.ffprobe_frame_count(out) == 30
+    calls = []
+    real = tools.run
+    monkeypatch.setattr(tools, "run", lambda *a, **k: calls.append(a) or real(*a, **k))
+    assert tools.ffprobe_frame_count(out) == 30 and calls == []  # unchanged file: no new ffprobe
+    st = out.stat()
+    os.utime(out, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))  # touched: probed again
+    assert tools.ffprobe_frame_count(out) == 30 and len(calls) == 1
+
+
+def test_clip_infos_never_scans_the_mezzanines_frames(tmp_path, monkeypatch):
+    from reel import project, tools
+    from reel.workspace import Workspace, atomic_write_json
+
+    ws = Workspace.create(tmp_path / "p")
+    mezz = ws.path("mezz", "c01.mov")
+    mezz.parent.mkdir(parents=True, exist_ok=True)
+    subprocess.run([config.ffmpeg_path(), "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=s=160x120:r=30:d=2",
+                    "-c:v", "prores_ks", str(mezz)], check=True)
+    atomic_write_json(ws.path("source", "manifest.json"), {"project_fps": "30/1", "clips": [{"id": "c01", "probe": {"duration_s": 2.0}}]})
+    monkeypatch.setattr(tools, "ffprobe_frame_times", lambda *a, **k: pytest.fail("clip_infos decoded the mezzanine"))
+    assert project.clip_infos(ws)["c01"].duration_us == pytest.approx(2_000_000, abs=40_000)
