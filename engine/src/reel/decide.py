@@ -448,6 +448,10 @@ def _check_finish(inp: Inputs, story: StoryPlan):
             if t.type.value not in RENDERABLE_TRANSITIONS:
                 issues.append(Issue("not_renderable", f"transitions[{n}].type", f"'{t.type.value}' transitions are not available in this build.",
                                     "Remove it; use a hard cut (empty transitions)."))
+        if fin.motion:  # list labels pop on the speaker's own shot, not on a reaction cutaway
+            from reel.validate import validate_motion_shots
+
+            issues += validate_motion_shots(fin, story, inp.words, inp.scenes)
         if fin.jl_cuts and not errors(issues):
             issues += jl_issues(inp, story, fin)
         return issues

@@ -761,6 +761,41 @@ def motion_texts(m) -> list[tuple[str, str]]:
     return [("text", m.text)] if m.text.strip() else []  # orbit_ring items are icons, not text
 
 
+CUTAWAY_MAX_US = 2_000_000  # a camera shot inside a clip this short is a cutaway (a reaction shot of someone else)
+
+
+def validate_motion_shots(fin: FinishPlan, story: StoryPlan, words: WordTable, scene_cuts: dict[str, list[int]] | None) -> list[Issue]:
+    """A list point's label pops on the speaker's own shot, never on a cutaway (P0 trial: '2 Satisfaction' popped over the
+    host's reaction shot). A shot is a cutaway when the camera cuts away and back inside a clip within CUTAWAY_MAX_US;
+    the fix names the first word of the point said after the cutaway ends."""
+    if not scene_cuts:
+        return []
+    by = words.by_index()
+    issues = []
+    for k, m in enumerate(fin.motion):
+        if m.kind.value != "number_tiles":
+            continue
+        for n, w in enumerate(m.reveal_words):
+            word = by.get(w)
+            if word is None:
+                continue
+            cuts = sorted(scene_cuts.get(word.clip) or [])
+            a = max((c for c in cuts if c <= word.start_us), default=None)
+            b = min((c for c in cuts if c > word.start_us), default=None)
+            if a is None or b is None or b - a >= CUTAWAY_MAX_US:
+                continue
+            it = next((x for x in story.items if x.clip == word.clip and x.word_start <= w <= x.word_end), None)
+            after = [i for i in range(w + 1, (it.word_end if it else w) + 1) if i in by and by[i].start_us >= b]
+            label = m.items[n] if n < len(m.items) else f"point {n + 1}"
+            fix = (f"Start point {n + 1} on word {after[0]} ('{by[after[0]].text}'), said once the camera is back on the speaker"
+                   if after and (n + 1 >= len(m.reveal_words) or after[0] < m.reveal_words[n + 1]) else
+                   "Start that point on a word said on the speaker's own shot, not during the cutaway")
+            issues.append(Issue("motion_on_cutaway", f"motion[{k}].reveal_words[{n}]",
+                                f"Tile {n + 1} ('{label}') pops on '{word.text}' during a {(b - a) / 1e6:.1f} s cutaway (the camera is on "
+                                "someone else): the label would sit on the wrong person.", fix))
+    return issues
+
+
 def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=None) -> list[Issue]:
     """The motion track (docs/product/motion-track-spec.md §4): ids; items and words inside items; a group's `to_item`
     after its `item`; reveal words inside the span and in order; per-kind limits (stack ≤ 4 words, tiles ≤ 5, one tracker

@@ -233,6 +233,7 @@ class MotionEvent(_Strict):
     accent: str = owned("remotion", default="#FFD400")  # brand accent, else the caption emphasis colour
     count: int = owned("remotion", default=0)
     boxes: list[MotionBox] = owned("remotion", default_factory=list)
+    hero: bool = owned("remotion", default=False)  # kinetic_stack on the hook or payoff line: the reel's biggest type
     marks: list[StackMark] = owned("remotion", default_factory=list, exclude_if=_empty)  # kinetic_stack: marks on its words
 
 

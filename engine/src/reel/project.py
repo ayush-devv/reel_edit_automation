@@ -18,12 +18,24 @@ def project_fps(ws: Workspace) -> Fraction:
     return Fraction(int(num), int(den))
 
 
+def mezz_duration_s(mezz: Path) -> float:
+    """A mezzanine's duration from its container (the full source probe also scans every frame for VFR: a mezzanine
+    is constant frame rate by construction, and clip_infos runs in every stage that loads the project)."""
+    from reel import tools
+
+    def compute() -> float:
+        fmt = tools.ffprobe_json(mezz).get("format") or {}
+        return float(fmt.get("duration") or 0.0) or probe(mezz).duration_s
+
+    return tools._cached("duration", mezz, "", compute)
+
+
 def clip_infos(ws: Workspace) -> dict[str, ClipInfo]:
     m = json.loads(ws.path("source", "manifest.json").read_text())
     out = {}
     for c in m["clips"]:
         mezz = ws.path("mezz", f"{c['id']}.mov")
-        dur = probe(mezz).duration_s if mezz.exists() else c["probe"]["duration_s"]
+        dur = mezz_duration_s(mezz) if mezz.exists() else c["probe"]["duration_s"]
         v = (c.get("probe") or {}).get("video") or {}
         w, h = int(v.get("display_width") or v.get("width") or 0), int(v.get("display_height") or v.get("height") or 0)
         src_s, fps = float((c.get("probe") or {}).get("duration_s") or 0), float(v.get("nominal_fps") or 0)

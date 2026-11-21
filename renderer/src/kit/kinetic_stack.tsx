@@ -18,7 +18,9 @@ export const KineticStack: React.FC<{ m: MotionEvent; p: OverlayProps }> = ({ m,
   // room for the spring's overshoot (scale ≤ ~1.05) and the shadow inside the band
   const roomy = (m.marks ?? []).some((x) => ROOMY.has(x.mark));  // a circle or box reaches past its word: a narrower line
   const fit = fitText({ text: words.join(" "), withinWidth: r.width * (roomy ? 0.62 : 0.86), fontFamily: FONT, fontWeight: 900, letterSpacing: "-2px" }).fontSize;
-  const size = Math.max(24, Math.min(fit, r.height * 0.58, 150));
+  // the hook and payoff lines (m.hero) get the reel's biggest type; a short band never shrinks a stack below a caption's
+  // size (Overlay.tsx: 66–88 px): only the line's width may (it must fit the frame)
+  const size = Math.max(24, Math.min(fit, m.hero ? Math.max(112, Math.min(r.height * 0.62, 190)) : Math.max(88, Math.min(r.height * 0.58, 150))));
   const rise = Math.max(0, Math.min(40, (r.height - size) / 2 - 12));
   const key = m.color || m.accent;
   return (

@@ -26,7 +26,7 @@ const Tile: React.FC<{ m: MotionEvent; p: OverlayProps; i: number; full: Rect; s
   const go = interpolate(frame, [dock, dock + fly], [0, 1], { ...clamp, easing: Easing.in(Easing.cubic) });
   const label = m.items[i] ?? "";
   const band = clearOfFace(full, p, at, 140);  // rests off the speaker's face, inside its band
-  const size = Math.max(28, Math.min(64, fitText({ text: label, withinWidth: band.width - 220, fontFamily: FONT, fontWeight: 800 }).fontSize));
+  const size = Math.max(24, Math.min(64, (band.height - 28) / 1.5, fitText({ text: label, withinWidth: band.width - 220, fontFamily: FONT, fontWeight: 800 }).fontSize));
   const h = size * 1.5 + 28;
   const cx = band.left + band.width / 2;
   const cy = band.top + band.height / 2;
@@ -58,7 +58,7 @@ const Tracker: React.FC<{ m: MotionEvent; p: OverlayProps; t: Rect }> = ({ m, p,
   const active = m.reveal_f.reduce((a, r, i) => (frame >= r ? i : a), 0);
   const ss = slots(t, n);
   const docked = (i: number) => frame >= (m.dock_f[i] ?? Infinity) + fly;
-  const label = docked(active) ? m.items[active] ?? "" : "";
+  const label = docked(active) && t.height >= 120 ? m.items[active] ?? "" : "";  // a compact tracker (moved off the head) is the bar alone
   const labelSize = label ? Math.max(24, Math.min(48, fitText({ text: label, withinWidth: t.width - 60, fontFamily: FONT, fontWeight: 800 }).fontSize)) : 0;
   return (
     <div style={{ position: "absolute", left: t.left, top: t.top, width: t.width, height: t.height, opacity: enter * out }}>

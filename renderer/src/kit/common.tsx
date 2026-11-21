@@ -31,24 +31,29 @@ export function boxAt(m: MotionEvent, f: number): MotionBox | undefined {
   return m.boxes.find((b) => f >= b.start_f && f < b.end_f) ?? m.boxes[0];
 }
 
-/** The part of a band clear of the speaker's face on screen at frame f (props.faces): the larger free strip above or
- *  below the face when the face reaches into the band and that strip is at least `minH` tall; else the whole band. The
- *  result always lies inside the band, so the engine's boxes (QA masks) still bound what is drawn. */
+/** reel.motion.HEAD_*: the speaker's head around the detected face (hair and scalp above, chin and beard below). */
+export const HEAD = { up: 0.65, down: 0.4, margin: 24 };
+
+/** The part of a band clear of the speaker's head on screen at frame f (props.faces): the larger free strip above or
+ *  below the head when the head reaches into the band. The engine (reel.motion.keep_out) already moved boxes off the
+ *  head, so this only trims a box the engine could not clear; the result always lies inside the band (the QA box). A
+ *  strip under `minH` is still used: small type beats type on a face. */
 export function clearOfFace(r: Rect, p: OverlayProps, f: number, minH: number): Rect {
   const span = p.faces.find((s) => f >= s.start_f && f < s.end_f);
   const boxes = span ? (span.boxes ?? (span.box ? [span.box] : [])) : [];
   let top = r.top;
   let bottom = r.top + r.height;
   for (const b of boxes) {
-    const fy0 = b.y * p.height - 16;
-    const fy1 = (b.y + b.h) * p.height + 16;
+    const fy0 = (b.y - HEAD.up * b.h) * p.height - HEAD.margin;
+    const fy1 = (b.y + b.h * (1 + HEAD.down)) * p.height + HEAD.margin;
     if (fy1 <= top || fy0 >= bottom) continue;
     const above = fy0 - top;
     const below = bottom - fy1;
-    if (Math.max(above, below) < minH) return r;
+    if (Math.max(above, below) <= 0) return r;  // the head fills the band: nowhere else to go inside it
     if (below >= above) top = fy1;
     else bottom = fy0;
   }
+  void minH;
   return { left: r.left, width: r.width, top, height: bottom - top };
 }
 

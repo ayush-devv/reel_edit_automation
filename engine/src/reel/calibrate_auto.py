@@ -59,7 +59,7 @@ def _stub(fps: Fraction, frames: int, w: int = 1080, h: int = 1920) -> Timeline:
 def _file_tl(path: Path) -> Timeline:
     st = tools.ffprobe_json(path, ["-select_streams", "v:0"])["streams"][0]
     fps = Fraction(st.get("avg_frame_rate") or st["r_frame_rate"]).limit_denominator(1001)
-    return _stub(fps, len(tools.ffprobe_frame_times(path)), int(st["width"]), int(st["height"]))
+    return _stub(fps, tools.ffprobe_frame_count(path), int(st["width"]), int(st["height"]))
 
 
 # ------------------------------------------------------------------ known-good

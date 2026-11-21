@@ -38,7 +38,8 @@ DEBLOCK = "deblock=filter=weak:block=8"  # at source resolution, before the crop
 def needs_deblock(bpp: float) -> bool:
     """A YouTube 1440p copy carries ≈ 0.015 bpp; camera and phone originals ≈ 0.2 and more (0 = unknown: never)."""
     return 0 < bpp < LOW_BPP  # half of the 15 ms equal-power crossfade at a real cut, in samples
-CRF = 16
+CRF = 18  # delivery H.264: visually transparent at 1080x1920 …
+MAXRATE, BUFSIZE = "20M", "40M"  # … and capped: a 4K-sourced reel otherwise came out at 65 Mbit/s (304 MB for 37 s)
 MUSIC_FADE_IN_S = 0.5
 MUSIC_FADE_OUT_S = 1.5
 
@@ -417,12 +418,13 @@ def source_size(path: Path) -> tuple[int, int]:
 
 def encode_args(out: Path, *, crf: int = CRF) -> list[str]:
     """`.mov` → ProRes 422 + PCM intermediate (no generation loss before the composite);
-    anything else → the delivery encode (H.264 High, yuv420p, bt709, AAC 48 kHz, faststart)."""
+    anything else → the delivery encode (H.264 High at CRF with a VBV cap of MAXRATE/BUFSIZE, yuv420p, bt709, AAC 48 kHz,
+    faststart)."""
     if out.suffix.lower() == ".mov":
         return ["-c:v", "prores_ks", "-profile:v", "2", "-pix_fmt", "yuv422p10le", "-vendor", "apl0",
                 "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
                 "-c:a", "pcm_s16le", "-ar", str(AUDIO_RATE), "-ac", "2", str(out)]
-    return ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-profile:v", "high", "-pix_fmt", "yuv420p",
+    return ["-c:v", "libx264", "-preset", "medium", "-crf", str(crf), "-maxrate", MAXRATE, "-bufsize", BUFSIZE, "-profile:v", "high", "-pix_fmt", "yuv420p",
             "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv",
             "-c:a", "aac", "-b:a", "256k", "-ar", str(AUDIO_RATE), "-ac", "2", "-movflags", "+faststart", str(out)]
 
@@ -801,7 +803,7 @@ def verify(tl: Timeline, path: Path) -> dict:
     info = tools.ffprobe_json(path)
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
     a = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
-    frames = len(tools.ffprobe_frame_times(path))
+    frames = tools.ffprobe_frame_count(path)
     a_dur = float(a["duration"]) if a and a.get("duration") else 0.0
     v_dur = float(Fraction(tl.duration_f) / fps)
     res = {"frames": frames, "frames_expected": tl.duration_f, "size": f"{v['width']}x{v['height']}",

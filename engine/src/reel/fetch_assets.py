@@ -147,11 +147,13 @@ def fetch_procedural(root: Path) -> list[dict]:
 
 
 def fetch_synth(root: Path) -> list[dict]:
-    """The mood-tagged pack (reel.sfx_synth) → assets/sfx/synth/<mood>/, indexed with `mood`, `role` and
-    `mood:<m>` / `role:<r>` tags (notes also `pitch:<n>`)."""
+    """The mood-tagged pack (reel.sfx_synth) → assets/sfx/synth/<mood>/, indexed with `mood`, `role`,
+    `mood:<m>` / `role:<r>` tags (notes also `pitch:<n>`) and `lufs_m_max` (K-weighted momentary maximum)."""
     import numpy as np
 
-    from reel import sfx_synth
+    import soundfile as sf
+
+    from reel import loudness, sfx_synth
 
     folder = root / "sfx" / "synth"
     sfx_synth.render_all(folder)
@@ -162,7 +164,9 @@ def fetch_synth(root: Path) -> list[dict]:
         s = by_rel[PurePosixPath(e["file"]).relative_to("sfx/synth").as_posix()]
         if e["category"] != s.category:  # the file name decides the category; a renamed role must not drift silently
             raise RuntimeError(f"{s.rel} indexed as {e['category']}, expected {s.category}")
+        y, sr = sf.read(root / e["file"], always_2d=True)
         meta = {"mood": s.mood, "role": s.role, "tags": s.tags, "use_for": sfx_synth.ROLE_USE[s.role],
+                "lufs_m_max": loudness.momentary_max(y, sr),  # motion cues are set this far under the speech (motion.cue_gain_db)
                 **({"pitch": s.pitch[0], "pitch_hz": s.pitch[1]} if s.pitch else {})}
         out.append({**e, **provenance(root / e["file"], source=sfx_synth.SOURCE, licence="owned", generator=gen, recipe=s.name), **meta})
     return out
