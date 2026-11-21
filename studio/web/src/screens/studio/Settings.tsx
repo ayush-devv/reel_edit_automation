@@ -147,13 +147,13 @@ function SettingsForm() {
             <option value="platform.tiktok">TikTok</option>
           </Select>
         </Field>
-        <Field label="Default language" hint="New edits start with these; each brief can change them.">
+        <Field label="Default language" hint="New edits start with these; each brief can change them. The language is never detected: with no default, each new edit asks.">
           <Segmented
             label="Default language"
             value={String(s.default_brief.language ?? "auto")}
             onChange={(v) => setS({ ...s, default_brief: { ...s.default_brief, language: v === "auto" ? null : (v as "en" | "hi" | "hinglish") } })}
             options={[
-              { value: "auto", label: "Auto" },
+              { value: "auto", label: "Ask each time" },
               { value: "en", label: "English" },
               { value: "hi", label: "Hindi" },
               { value: "hinglish", label: "Hinglish" },

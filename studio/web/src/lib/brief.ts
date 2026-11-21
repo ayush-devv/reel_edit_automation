@@ -35,7 +35,8 @@ export const GENRES = [
 export interface BriefForm {
   name: string;
   client: string;
-  language: "auto" | "en" | "hi" | "hinglish";
+  /** Required: the spoken language is never auto-detected ("" = not chosen yet). */
+  language: "" | "en" | "hi" | "hinglish";
   platform: string;
   goal: string;
   audience: string;
@@ -63,7 +64,7 @@ export interface BriefForm {
 export const EMPTY_FORM: BriefForm = {
   name: "",
   client: "",
-  language: "auto",
+  language: "",
   platform: "platform.instagram_reels",
   goal: "",
   audience: "",
@@ -102,6 +103,8 @@ export function formWithDefaults(d: Partial<Brief>, deliverables: string[]): Bri
   return f;
 }
 
+const isLanguage = (v: unknown): v is "en" | "hi" | "hinglish" => v === "en" || v === "hi" || v === "hinglish";
+
 const lines = (s: string) => s.split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
 const csv = (s: string) => s.split(/[,\n]/).map((x) => x.trim()).filter(Boolean);
 const opt = (s: string) => (s.trim() ? s.trim() : null);
@@ -109,6 +112,7 @@ const opt = (s: string) => (s.trim() ? s.trim() : null);
 export function formErrors(f: BriefForm): Partial<Record<keyof BriefForm, string>> {
   const e: Partial<Record<keyof BriefForm, string>> = {};
   if (!f.name.trim()) e.name = "Give the project a name.";
+  if (!isLanguage(f.language)) e.language = "Choose the language spoken in the footage (it is never detected).";
   const a = Number(f.minLen);
   const b = Number(f.maxLen);
   if (!Number.isFinite(a) || !Number.isFinite(b) || a <= 0 || b <= 0) e.maxLen = "Enter the length range in seconds.";
@@ -126,7 +130,7 @@ export function toBrief(f: BriefForm): Brief {
     audience: opt(f.audience),
     genre_hint: opt(f.genre),
     target_length_s: [Number(f.minLen), Number(f.maxLen)],
-    language: f.language === "auto" ? null : f.language,
+    language: f.language || null,
     caption_script: f.script,
     must_keep_lines: lines(f.mustKeep),
     cta: opt(f.cta),
@@ -150,6 +154,7 @@ export function templateToForm(t: Record<string, unknown>): BriefForm {
   for (const k of Object.keys(EMPTY_FORM) as (keyof BriefForm)[]) {
     if (k in t && typeof t[k] === typeof EMPTY_FORM[k]) (f as unknown as Record<string, unknown>)[k] = t[k];
   }
+  if (!isLanguage(f.language)) f.language = ""; // a template saved with the old "auto" must choose again
   return { ...f, name: "" };
 }
 

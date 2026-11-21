@@ -230,7 +230,7 @@ export default function NewEdit() {
     <div className="w-full px-8 py-8">
       <PageHeader
         title="New edit"
-        subtitle="Add the raw footage and the client’s brief. Only the project name is required."
+        subtitle="Add the raw footage and the client’s brief. Only the project name and the spoken language are required."
         actions={
           Object.keys(templates).length > 0 ? (
             <div className="w-56">
@@ -420,13 +420,12 @@ export default function NewEdit() {
           </Panel>
           <Panel title="Format">
             <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              <Field label="Language">
+              <Field label="Language *" error={touched ? errors.language : undefined} hint="The language spoken in the footage. It is never detected: a guess can turn Hindi speech into an English translation.">
                 <Segmented
                   label="Language"
                   value={form.language}
                   onChange={(v) => set("language", v)}
                   options={[
-                    { value: "auto", label: "Auto" },
                     { value: "en", label: "English" },
                     { value: "hi", label: "Hindi" },
                     { value: "hinglish", label: "Hinglish" },
