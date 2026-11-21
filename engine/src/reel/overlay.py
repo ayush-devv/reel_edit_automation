@@ -247,6 +247,16 @@ def source_point_to_output(shot, src_w: int, src_h: int, out_w: int, out_h: int,
     return round(min(1.0, max(0.0, (x * sw - cx0) / out_w)), 4), round(min(1.0, max(0.0, (y * sh - cy0) / out_h)), 4)
 
 
+def render_env(environ: dict | None = None) -> dict:
+    """Environment for the Remotion subprocess. Remotion downloads its headless Chrome on first use; behind a TLS-inspecting
+    proxy Node needs the proxy's CA bundle, so NODE_EXTRA_CA_CERTS is kept, or taken from SSL_CERT_FILE when only that is set."""
+    env = {**(os.environ if environ is None else environ), "REMOTION_DISABLE_TELEMETRY": "1"}
+    ca = env.get("SSL_CERT_FILE")
+    if not env.get("NODE_EXTRA_CA_CERTS") and ca and Path(ca).is_file():
+        env["NODE_EXTRA_CA_CERTS"] = ca
+    return env
+
+
 def render_overlay(props: dict, out: Path, *, timeout_s: int = 1800, public_dir: Path | None = None,
                    frames: tuple[int, int] | None = None) -> dict:
     """`frames` = (first, last) inclusive renders only that window (behind-the-subject titles)."""
@@ -258,9 +268,9 @@ def render_overlay(props: dict, out: Path, *, timeout_s: int = 1800, public_dir:
     tmp = tmp_path_for(out)
     cmd = [str(REMOTION_BIN), "render", "src/index.ts", "Overlay", str(tmp), f"--props={props_file}",
            "--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le", "--image-format=png",
-           "--log=error", "--overwrite"] + ([f"--public-dir={public_dir}"] if public_dir else []) \
+           "--gl=angle", "--log=error", "--overwrite"] + ([f"--public-dir={public_dir}"] if public_dir else []) \
         + ([f"--frames={frames[0]}-{frames[1]}"] if frames else [])
-    env = {**os.environ, "REMOTION_DISABLE_TELEMETRY": "1"}
+    env = render_env()
     t0 = time.time()
     import subprocess
 

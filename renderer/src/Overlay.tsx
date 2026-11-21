@@ -5,10 +5,11 @@ import { Box, CaptionPage, CaptionTrack, CaptionWord, FaceSpan, Flash, OverlayPr
 
 // ------------------------------------------------------------------ tokens
 
-const BUNDLED = ["Inter", "Plus Jakarta Sans"];
+// families imported in index.ts (fontsource); any other name falls back to Inter
+const BUNDLED = ["Inter", "Plus Jakarta Sans", "Instrument Serif", "Playfair Display", "Caveat", "Anton", "Bebas Neue"];
 
 export function fontFamily(token: string | undefined): string {
-  const name = (token || "Inter").replace(/ (Black|ExtraBold|SemiBold|Bold|Medium|Regular|Light|Thin)$/i, "").trim();
+  const name = (token || "Inter").replace(/( (Black|ExtraBold|SemiBold|Bold|Medium|Regular|Light|Thin))?( Italic)?$/i, "").trim();
   return BUNDLED.includes(name) ? name : "Inter";
 }
 

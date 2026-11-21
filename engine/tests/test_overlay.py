@@ -118,6 +118,15 @@ def test_hook_card_stays_clear_of_eyes():
     assert lay["top"] + 193 <= 0.14 * H or lay["top"] >= 0.19 * H
 
 
+def test_render_env_passes_a_ca_bundle_to_remotion(tmp_path):
+    ca = tmp_path / "ca.pem"
+    ca.write_text("x")
+    assert overlay.render_env({"NODE_EXTRA_CA_CERTS": "/a.pem", "SSL_CERT_FILE": str(ca)})["NODE_EXTRA_CA_CERTS"] == "/a.pem"  # kept
+    assert overlay.render_env({"SSL_CERT_FILE": str(ca)})["NODE_EXTRA_CA_CERTS"] == str(ca)  # derived
+    assert "NODE_EXTRA_CA_CERTS" not in overlay.render_env({"SSL_CERT_FILE": str(tmp_path / "missing.pem")})
+    assert overlay.render_env({})["REMOTION_DISABLE_TELEMETRY"] == "1"
+
+
 # ------------------------------------------------------------------ integration: Remotion + composite
 
 try:
