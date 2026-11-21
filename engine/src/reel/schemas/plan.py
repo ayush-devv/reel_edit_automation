@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class _Strict(BaseModel):
@@ -94,14 +94,27 @@ class TransitionType(str, Enum):
     dip_to_black = "dip_to_black"
     dip_to_white = "dip_to_white"
     glitch = "glitch"
+    light_leak = "light_leak"  # P2: a warm light-leak wash + blur peaking on the cut (base picture, both shots)
+    zoom_blur = "zoom_blur"  # P2: radial zoom blur + colour fringes into the cut and out of it
+
+
+def _zero(v) -> bool:
+    return not v
+
+
+def _none(v) -> bool:
+    return v in (None, "", "none") or getattr(v, "value", None) == "none"
 
 
 class Transition(_Strict):
     id: str
     after_item: str  # transition at the cut after this item
     type: TransitionType
-    frames: int  # 2–15 (validated)
+    frames: int  # per type (validated): light_leak 8–24, zoom_blur 6–14, designed whip 6–12, else 2–15
     reason: str
+    # P2 (docs/product/fx-footage.md). Left out of the JSON at their defaults: plans written before P2 dump unchanged.
+    intensity: float = Field(default=0.0, exclude_if=_zero)  # 0 = the type's classic look; 0.2–1 = designed (light_leak, zoom_blur, whip)
+    color: str = Field(default="", exclude_if=_zero)  # "#RRGGBB" or "": light_leak tint ("" warm), zoom_blur bloom ("" none), flash ("" white)
 
 
 class Token(_Strict):
@@ -182,6 +195,13 @@ class Effect(_Strict):
     reason: str
 
 
+class Backdrop(str, Enum):
+    none = "none"
+    blur = "blur"  # the footage under the element is defocused while it is on (eased in and out)
+    dim = "dim"  # darkened
+    blur_dim = "blur_dim"  # both: graphics over a blurred, darker copy of the speaker
+
+
 class GraphicKind(str, Enum):
     emoji_pop = "emoji_pop"  # an emoji pops in on a word (emoji); position upper_left | upper_right | beside_face
     keyword_card = "keyword_card"  # 1–4 big words animate in (text); style pill | under | marker | box | plain; position upper | center
@@ -210,6 +230,7 @@ class Graphic(_Strict):
     y: float
     reason: str
     asset: str = ""  # lottie: the animation id from the Lottie library; else ""
+    backdrop: Backdrop = Field(default=Backdrop.none, exclude_if=_none)  # the base picture under it while it is on (P2)
 
 
 # ---- split-screen layouts (finish.layouts; rules in reel.validate.validate_layouts, geometry in reel.framing)
@@ -286,6 +307,31 @@ class Motion(_Strict):
     color_role: str = ""  # keyword_swap / kinetic_stack / mark / …: problem | answer | neutral
     count: int = 0  # burst: number of particles; orbit_ring without icons: dots (0 = 3)
     hide_caption: bool = False  # hide the captions over this element's span (it shows the line itself)
+    backdrop: Backdrop = Field(default=Backdrop.none, exclude_if=_none)  # the base picture under it while it is on (P2)
+
+
+# ---- speaker cut-outs (finish.cutouts; docs/product/fx-footage.md; rules in reel.validate.validate_cutouts, pass in reel.cutout)
+
+
+class CutoutBackground(str, Enum):
+    color = "color"  # a flat colour (`color`, "" = the style accent, darkened for the captions)
+    gradient = "gradient"  # a slow two-colour gradient from `color` ("" = the style accent)
+    blur = "blur"  # the original background, defocused (portrait mode)
+    dark = "dark"  # the original background, defocused and darkened
+    broll = "broll"  # a b-roll clip from this reel's menu (`asset`) behind the speaker
+    original = "original"  # the original background: only with `text` (words behind the speaker)
+
+
+class Cutout(_Strict):
+    id: str
+    item: str  # story item id
+    from_word: int  # global word index inside the item: the cut-out starts here …
+    to_word: int  # … and ends after this word
+    background: CutoutBackground
+    asset: str  # broll: the b-roll id; else ""
+    color: str  # "#RRGGBB" or "" (the style accent)
+    text: str  # 1–4 words drawn between the background and the speaker, or ""
+    reason: str
 
 
 class FinishPlan(_Strict):
@@ -306,6 +352,7 @@ class FinishPlan(_Strict):
     beat_pulse: float = 0.0  # 0 = off; 0.02–0.06 = a short zoom pulse on every downbeat of the music bed
     jl_cuts: list[JLCut] = []  # J/L split edits at line boundaries; empty = every cut is a straight cut (the default)
     motion: list[Motion] = []  # the motion track: word-anchored kit elements in the overlay; empty = none (plans written before it)
+    cutouts: list[Cutout] = Field(default_factory=list, exclude_if=_zero)  # P2 speaker cut-outs; empty = none (left out of the JSON)
 
 
 # ------------------------------------------------------------------ revisions

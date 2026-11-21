@@ -23,7 +23,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from reel import timebase as tb
-from reel import mix, tools
+from reel import fxgraph, mix, tools
 from reel.config import AUDIO_RATE, ffmpeg_path
 from reel.schemas.plan import Ease
 from reel.schemas.timeline import Keyframe, Timeline, VideoClip
@@ -69,15 +69,17 @@ def unsupported(tl: Timeline) -> list[str]:
 # ranges, need no handles, and audio is untouched — sync and layout stay exact.
 
 EFFECTS = {"shake", "rgb_split", "light_leak", "exposure_pulse"}
-TRANSITIONS = {"cut", "zoom", "whip", "blur", "dip_to_black", "dip_to_white", "glitch"}
+TRANSITIONS = {"cut", "zoom", "whip", "blur", "dip_to_black", "dip_to_white", "glitch", "light_leak", "zoom_blur"}  # P2 kinds: reel.fxgraph
 ZOOM_PEAK = 1.25
 
 
 def _windows(c: VideoClip, tl: Timeline) -> tuple[tuple[str, int] | None, tuple[str, int] | None]:
     """(head, tail): the transition type and frame count touching this clip's start / end."""
+    from reel.fx import designed
+
     head = tail = None
     for t in tl.transitions:
-        if t.type.value == "cut":
+        if t.type.value == "cut" or designed(t):  # P2 designed transitions: reel.fxgraph
             continue
         if t.at_f == c.at_f:
             head = (t.type.value, max(1, t.frames - t.frames // 2))
@@ -662,7 +664,10 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         else:
             graph.append(f"[{k}:v]{timing},{DEBLOCK + ',' if c.asset in (deblock or ()) else ''}"
                          f"{_geometry(cz, w, h, tl.width, tl.height, fps, clip_shots(c, fps, faces, scenes, (w, h), (tl.width, tl.height), speakers), (luts or {}).get(c.asset), tag=str(k))},setsar=1[g{k}]")
-            graph += transition_graph(k, f"g{k}", f"v{k}", c, head, tail, tl.width, tl.height, fps)
+            dh, dt = fxgraph.designed_sides(c, tl)
+            graph += transition_graph(k, f"g{k}", f"v{k}d" if dh or dt else f"v{k}", c, head, tail, tl.width, tl.height, fps)
+            if dh or dt:  # P2: designed whip / zoom blur on this clip's first and last frames
+                graph += fxgraph.clip_windows(k, f"v{k}d", f"v{k}", c.dur_f, dh, dt, tl.width, tl.height, fps)
         a = voice.get(c.id[2:])
         if a is None:
             raise RenderError(f"no voice audio for {c.id}")
@@ -697,6 +702,9 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
                      f"{_geometry(c, w, h, tl.width, tl.height, fps, (0.5, 0.5), (luts or {}).get(c.asset))},setsar=1[brv{j}]")
         graph.append(f"[{cur}][brv{j}]overlay=0:0:eof_action=pass:repeatlast=0[{nxt}]")
         cur = nxt
+    if not audio_only and (tl.backdrops or any(t.type.value == "light_leak" for t in tl.transitions)):
+        graph += fxgraph.reel_windows(tl, cur, "vfxw", fps)  # P2: backdrops under cards, light leaks across cuts
+        cur = "vfxw"
     if audio_only:
         graph.append(f"[{cur}]null[vout]")
     else:

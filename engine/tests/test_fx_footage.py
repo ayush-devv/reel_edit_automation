@@ -86,3 +86,143 @@ def test_legacy_overlay_slice_byte_identical():
 
 
 LEGACY_OVERLAY = [["867edf61f45346b5", "ae82b3856fd11268"], ["0b440c2c624b9692", "f9ee863824b24a31"]]
+
+
+# ------------------------------------------------------------------ real renders (short synthetic fixture)
+
+from test_finishing import FPS as RFPS, READY, _decode, _two_cuts  # noqa: E402
+
+CUT = 30  # 0–1.2 s, then 1.0–3.0 s of the source; the beep at 2.0 s source lands at 2.2 s out
+
+
+@pytest.fixture(scope="module")
+def mezz_root(tmp_path_factory):
+    from reel.conformance import corpus
+    from reel.mezzanine import make_mezzanine
+    from reel.probe import probe
+
+    root = tmp_path_factory.mktemp("fxr")
+    src = corpus.build(root / "src", ["cfr25_portrait"])[0]
+    (root / "mezz").mkdir()
+    make_mezzanine(probe(src), root / "mezz" / "c01.mov", RFPS)
+    return root
+
+
+def _tl(**kw):
+    from reel.schemas.timeline import Asset, AssetKind, Timeline
+
+    video, audio, total = _two_cuts(CUT, 50, 25)
+    return Timeline(fps="25/1", width=1080, height=1920, duration_f=total, assets={"c01": Asset(id="c01", kind=AssetKind.video, uri="mezz/c01.mov")},
+                    video=video, audio=audio, **kw)
+
+
+def _render(root, name, **kw):
+    out = root / f"{name}.mov"
+    if not out.exists():
+        meta = render.render_base(_tl(**kw), root, out, finish_audio=False)
+        assert meta["frames"] == _tl().duration_f
+    return out
+
+
+def _frames(path, fr):
+    from reel import qa
+
+    return {f: a.astype(np.float64) for f, a in qa.frames_at(path, fr, width=270).items()}
+
+
+def _lap(rgb) -> float:
+    from reel.cover import laplacian_var
+
+    return laplacian_var(rgb.mean(axis=2))
+
+
+def _tev(kind, frames, intensity=0.8, color=""):
+    from reel.schemas.timeline import TransitionEvent
+
+    return TransitionEvent(id="t1", at_f=CUT, type=TransitionType(kind), frames=frames, intensity=intensity, color=color)
+
+
+import numpy as np  # noqa: E402
+
+integration = [pytest.mark.integration, pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")]
+
+
+@pytest.mark.parametrize("kind,frames", [("light_leak", 12), ("zoom_blur", 8), ("whip", 8)])
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_designed_transitions_keep_frames_sound_and_untouched_frames(mezz_root, kind, frames):
+    """Frame count exact, the sound byte-identical to a hard cut's, and every frame outside the window untouched."""
+    from reel.conformance import checks
+
+    plain = _render(mezz_root, "plain")
+    out = _render(mezz_root, f"t_{kind}", transitions=[_tev(kind, frames)])
+    assert np.array_equal(_decode(out), _decode(plain))  # audio is never touched
+    assert checks.beep_time(out) == pytest.approx(2.2, abs=0.01)
+    lo, hi = CUT - frames // 2, CUT + frames - frames // 2
+    outside = [0, 5, lo - 2, hi + 1, 60, 79]
+    a, b = _frames(out, outside), _frames(plain, outside)
+    for f in outside:
+        assert np.abs(a[f] - b[f]).max() <= 2, f"frame {f} changed"  # same pixels (scaling rounding only)
+    inside = _frames(out, [CUT - 1, CUT]), _frames(plain, [CUT - 1, CUT])
+    assert any(np.abs(inside[0][f] - inside[1][f]).mean() > 8 for f in (CUT - 1, CUT))
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_light_leak_brightens_and_softens_the_cut(mezz_root):
+    plain = _render(mezz_root, "plain")
+    out = _render(mezz_root, "t_light_leak", transitions=[_tev("light_leak", 12)])
+    fr = [CUT - 1, CUT]
+    a, b = _frames(out, fr), _frames(plain, fr)
+    for f in fr:
+        assert a[f].mean() > b[f].mean() + 25  # a wash, not a tint
+        assert _lap(a[f]) < 0.5 * _lap(b[f])  # defocused at the peak
+    warm = a[CUT]
+    assert warm[..., 0].mean() > warm[..., 2].mean() + 10  # warm by default (red over blue)
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_zoom_blur_and_whip_blur_the_frames_at_the_cut(mezz_root):
+    plain = _render(mezz_root, "plain")
+    zb = _render(mezz_root, "t_zoom_blur", transitions=[_tev("zoom_blur", 8)])
+    wh = _render(mezz_root, "t_whip", transitions=[_tev("whip", 8)])
+    fr = [CUT - 1, CUT]
+    p, z, w = _frames(plain, fr), _frames(zb, fr), _frames(wh, fr)
+    for f in fr:
+        assert _lap(z[f]) < 0.6 * _lap(p[f])
+        gx = np.abs(np.diff(w[f].mean(axis=2), axis=1)).mean()
+        gy = np.abs(np.diff(w[f].mean(axis=2), axis=0)).mean()
+        px = np.abs(np.diff(p[f].mean(axis=2), axis=1)).mean()
+        py = np.abs(np.diff(p[f].mean(axis=2), axis=0)).mean()
+        assert gx < 0.6 * px and gx / px < gy / py  # smeared along the motion (horizontal) more than across it
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_backdrop_blurs_and_dims_only_while_the_card_is_on(mezz_root):
+    from reel.schemas.timeline import BackdropEvent
+
+    plain = _render(mezz_root, "plain")
+    out = _render(mezz_root, "bd_blur_dim", backdrops=[BackdropEvent(id="g1", start_f=40, end_f=70, mode="blur_dim", ramp_f=6)])
+    fr = [38, 41, 50, 68, 72]  # (frame 55 is the fixture's white flash frame)
+    a, b = _frames(out, fr), _frames(plain, fr)
+    for f in (38, 72):
+        assert np.abs(a[f] - b[f]).max() <= 2
+    assert _lap(a[50]) < 0.05 * _lap(b[50]) and a[50].mean() < 0.7 * b[50].mean()
+    # eased: the first and last frames of the window are only partly blurred
+    assert _lap(b[41]) * 0.25 < _lap(a[41]) < _lap(b[41]) and _lap(b[68]) * 0.25 < _lap(a[68]) < _lap(b[68])
+    assert np.array_equal(_decode(out), _decode(plain))
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_audio_only_rerender_with_fx_needs_no_extra_inputs(mezz_root, tmp_path):
+    """The partial (audio-only) path builds the same audio with every P2 fx present (no unconnected input)."""
+    from reel.schemas.timeline import BackdropEvent
+
+    tl = _tl(transitions=[_tev("light_leak", 12)], backdrops=[BackdropEvent(id="g1", start_f=40, end_f=70, mode="blur", ramp_f=6)])
+    base = tmp_path / "b.mov"
+    render.render_base(tl, mezz_root, base, finish_audio=False)
+    meta = render.render_base_audio(tl, mezz_root, base, finish_audio=False)
+    assert meta["audio_only"] and meta["frames"] == tl.duration_f

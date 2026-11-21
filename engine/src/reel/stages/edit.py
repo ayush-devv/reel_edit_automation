@@ -290,7 +290,7 @@ def _compile_hash(ctx: StageContext) -> str:
                                                  "perception/edges.json", "source/manifest.json", "perception/palette.json",
                                                  "broll/index.json", "perception/vad.json", "perception/scenes.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
-                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion"), "v": VERSION}
+                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion", "fx"), "v": VERSION}
                        | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx))
 
 
@@ -416,11 +416,9 @@ def _code_fp(*modules: str) -> str:
 
 def _render_code_fp() -> str:
     """The base render's own code: a change to the renderer, mix or colour re-renders."""
-    from reel import color
+    from reel import color, framing, fx, fxgraph
 
-    from reel import framing
-
-    return hash_inputs([file_fingerprint(Path(m.__file__)) for m in (render, mix, color, framing)])
+    return hash_inputs([file_fingerprint(Path(m.__file__)) for m in (render, mix, color, framing, fxgraph, fx)])
 
 
 def _render_hash(ctx: StageContext) -> str:

@@ -23,9 +23,11 @@ from reel.schemas.timeline import (
     Asset,
     AssetKind,
     AudioClip,
+    BackdropEvent,
     CaptionPage,
     CaptionTrack,
     CaptionWord,
+    CutoutEvent,
     Ducking,
     EffectEvent,
     FlashEvent,
@@ -1072,9 +1074,10 @@ def compile_timeline(
     transitions, flashes = [], []
     for t in finish.transitions:
         if t.type == TransitionType.flash:
-            flashes.append(FlashEvent(id=t.id, at_f=item_end(t.after_item), frames=t.frames))
-        else:
-            transitions.append(TransitionEvent(id=t.id, at_f=item_end(t.after_item), type=t.type, frames=t.frames))
+            flashes.append(FlashEvent(id=t.id, at_f=item_end(t.after_item), frames=t.frames, color=t.color))
+        else:  # P2: intensity / color are left out of the JSON at 0 / "" (the classic look)
+            transitions.append(TransitionEvent(id=t.id, at_f=item_end(t.after_item), type=t.type, frames=t.frames,
+                                               intensity=t.intensity, color=t.color))
 
     # ---- hook title over the opening line
     titles = []
@@ -1218,6 +1221,15 @@ def compile_timeline(
 
     # ---- motion track (overlay kit): word anchors → frames, caption-hide windows, the boxes each element paints in
     motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color)
+
+    # ---- P2 footage fx under cards and behind the speaker (docs/product/fx-footage.md)
+    from reel import fx
+
+    backdrops = fx.backdrop_events(finish, graphics, motion, fps)
+    cutouts = fx.cutout_events(finish, by, word_out_frame, transitions, fps, total, accent, idx, assets, _licence)
+    words_behind = {c.id: c.text.strip() for c in finish.cutouts}
+    titles += [TitleEvent(id=f"cutout_{e.id}", text=words_behind[e.id], start_f=e.start_f, end_f=e.end_f, role="cutout", layer="behind")
+               for e in cutouts if words_behind.get(e.id)]
     # ---- sound from motion: each element's fixed cues, from the synthesised pack in the style's mood (ordinary sfx clips)
     allowed = {k: v for k, v in idx.sfx.items() if k not in idx.refused} if motion else {}  # the licence gate's refusals hold for cues too
     for clip_id, asset_id, at_f, gain in motion_cues(motion, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total):
@@ -1226,7 +1238,7 @@ def compile_timeline(
     return Timeline(
         fps=f"{fps.numerator}/{fps.denominator}", width=width, height=height, duration_f=total,
         assets=assets, video=video, audio=audio, transitions=transitions, ducking=ducking, captions=captions,
-        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics, motion=motion,
+        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics, motion=motion, backdrops=backdrops, cutouts=cutouts,
         grade=Grade(look=brand_look or finish.grade.look, strength=finish.grade.strength if finish.grade.look != "none" or brand_look else 0.0,
                     grain=finish.grade.grain, vignette=finish.grade.vignette),
         plan_ref={"story": _digest(story), "finish": _digest(finish)},
