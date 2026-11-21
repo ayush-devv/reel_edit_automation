@@ -94,9 +94,35 @@ CUES: dict[str, list[tuple[str, str, int]]] = {
     "path_trail": [("whoosh", "start", 0), ("tick", "last_reveal", 0)],  # the dot sets off; the last word lands
     "burst": [("land", "start", 0), ("sparkle", "start", TIMING_MS["burst_fly"])],  # the pop; the particles lock into the ring
 }
+# How far under the speech each cue sits (dB, K-weighted: the cue's loudest 400 ms against the speech's median momentary
+# loudness). Design rule 12–20 dB under: the hits that carry a move a little nearer, the shimmer furthest under.
+CUE_UNDER_SPEECH_DB = {"land": 14.0, "turn": 14.0, "note": 15.0, "scratch": 15.0, "whoosh": 16.0, "rise": 16.0, "tick": 17.0, "sparkle": 18.0}
+# perception's speech level (boundaries: median 10 ms RMS dBFS of the 16 kHz voice-activity frames) → the dialogue stem's
+# median momentary loudness after enhancement and the voice chain (compressor makeup). Measured on the P0 trial's stems.
+SPEECH_STEM_OFFSET_DB = 7.9
+CUE_GAIN_RANGE = (-40.0, 0.0)
+# fallback without a speech level or a measured cue (a guess that put cues about 6 dB under speech in the P0 trial)
 CUE_GAIN_DB = {"land": -10.0, "scratch": -12.0, "tick": -14.0, "note": -12.0, "whoosh": -14.0, "turn": -10.0, "rise": -14.0, "sparkle": -15.0}
 CUE_CLASH_F = 6  # a cue this close (frames, anchor to anchor) to an Editor SFX or an earlier cue is dropped
 DEFAULT_MOOD = "reflective"  # the palette when the house style sets no sound_mood
+
+
+def speech_stem_lufs(speech_db: list[tuple[float, float]]) -> float | None:
+    """The reel's speech loudness on the dialogue stem, from perception's per-clip speech levels as (speech_db, weight =
+    seconds of that clip in the reel); None without any."""
+    pts = [(db, w) for db, w in speech_db if w > 0 and db > -90]
+    if not pts:
+        return None
+    return round(sum(db * w for db, w in pts) / sum(w for _db, w in pts) + SPEECH_STEM_OFFSET_DB, 1)
+
+
+def cue_gain_db(role: str, cue_lufs: float | None, speech_lufs: float | None) -> float:
+    """The gain that puts a cue CUE_UNDER_SPEECH_DB[role] under the speech: from the cue's own measured loudness
+    (sfx index `lufs_m_max`) and the speech's; without either, the fixed CUE_GAIN_DB guess."""
+    if cue_lufs is None or speech_lufs is None:
+        return CUE_GAIN_DB.get(role, -14.0)
+    lo, hi = CUE_GAIN_RANGE
+    return round(min(hi, max(lo, speech_lufs - CUE_UNDER_SPEECH_DB.get(role, 16.0) - cue_lufs)), 1)
 
 
 def cues_json() -> dict:

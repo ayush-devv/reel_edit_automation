@@ -649,7 +649,8 @@ OVERLAY = Stage(name="overlay", input_hash=_overlay_hash, outputs=lambda ctx: [c
 
 def _composite_hash(ctx: StageContext) -> str:
     return hash_inputs({"base": _fp(ctx, "render/base.mov"), "overlay": _fp(ctx, "render/overlay.mov"), "behind": _fp(ctx, "render/behind.mov"),
-                        "matte": _fp(ctx, "render/matte.mkv"), "code": _code_fp("overlay", "mix"), "v": VERSION, "crf": render.CRF})
+                        "matte": _fp(ctx, "render/matte.mkv"), "code": _code_fp("overlay", "mix"), "v": VERSION, "crf": render.CRF,
+                        "vbv": [render.MAXRATE, render.BUFSIZE]})
 
 
 def _composite(ctx: StageContext) -> dict:

@@ -850,14 +850,14 @@ def mark_target(m, motion: list, story: StoryPlan) -> tuple[object, int] | None:
 
 
 def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, editor_f: list[int], fps: Fraction,
-                total: int) -> list[tuple[str, str, int, float]]:
+                total: int, speech_lufs: float | None = None) -> list[tuple[str, str, int, float]]:
     """(clip id, sfx asset id, anchor frame, gain dB) for every motion event's cues (reel.motion.CUES), in time order.
 
     Sounds come from the synthesised palette of `mood` (index tags mood:/role:; reel.sfx_synth): the n-th tile of a
     number_tiles list gets the n-th note up the scale (notes rise through a list); other roles take the role's variants
     in turn. Clash rule: a cue whose anchor frame is within CUE_CLASH_F frames of an Editor SFX's anchor frame (or of a
     cue already kept) is dropped — the Editor's sound wins. No palette on this machine (`reel assets synth` not run):
-    no cues."""
+    no cues. Gain: each cue sits its role's CUE_UNDER_SPEECH_DB under `speech_lufs` (reel.motion.cue_gain_db)."""
     from reel.library import sfx_palettes
 
     pal = sfx_palettes(sfx).get(mood) or {}
@@ -884,7 +884,7 @@ def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, edit
             e = choices[used.get(role, 0) % len(choices)]
             used[role] = used.get(role, 0) + 1
         kept.append(f)
-        out.append((cid, e["id"], f, mo.CUE_GAIN_DB.get(role, -14.0)))
+        out.append((cid, e["id"], f, mo.cue_gain_db(role, e.get("lufs_m_max"), speech_lufs)))
     return out
 
 
@@ -1220,7 +1220,13 @@ def compile_timeline(
     motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color)
     # ---- sound from motion: each element's fixed cues, from the synthesised pack in the style's mood (ordinary sfx clips)
     allowed = {k: v for k, v in idx.sfx.items() if k not in idx.refused} if motion else {}  # the licence gate's refusals hold for cues too
-    for clip_id, asset_id, at_f, gain in motion_cues(motion, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total):
+    used_s: dict[str, float] = {}
+    for it in story.items:  # the speech the cues sit under: each clip's level, weighted by its words' time in the reel
+        ws_ = [by[i] for i in range(it.word_start, it.word_end + 1) if i in by]
+        if ws_:
+            used_s[it.clip] = used_s.get(it.clip, 0.0) + (ws_[-1].end_us - ws_[0].start_us) / 1e6
+    speech = mo.speech_stem_lufs([(levels[c].speech_db, s) for c, s in used_s.items() if levels and c in levels])
+    for clip_id, asset_id, at_f, gain in motion_cues(motion, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech):
         place_sfx(clip_id, asset_id, at_f, gain)
 
     return Timeline(
