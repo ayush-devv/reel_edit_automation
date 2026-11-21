@@ -5,8 +5,11 @@ One ffmpeg graph per timeline:
   all-intra ProRes at the project fps, so the seek is exact), trimmed by frame count,
   cover-scaled to the output size and centred on the median face; punch-in scale keyframes
   become a per-frame zoom expression.
-- audio: trimmed by sample from the cumulative time-map (`timebase.audio_bounds`), so cut
-  boundaries never drift, with 5 ms fades at each edge against clicks.
+- voice: its own track (priorities-design §5). Each voice clip is trimmed by sample at its own output
+  position (`AudioClip.at_f`/`dur_f`, equal to its picture's unless a J/L cut moved an edge) and the
+  segments are summed, unnormalised. A real cut gets a 15 ms equal-power crossfade centred on the
+  edge (7.5 ms of source handle each side); a continuous join gets nothing; the reel's first and
+  last sample, a freeze, a retimed clip or a missing handle keep the old 5 ms in-segment fade.
 
 Captions/overlays are the Remotion layer (build step 6). Music, SFX, ducking, b-roll,
 transitions and speed changes arrive in build step 7 — a timeline that uses them is rejected
@@ -27,6 +30,7 @@ from reel.schemas.timeline import Keyframe, Timeline, VideoClip
 from reel.workspace import tmp_path_for
 
 EDGE_FADE_S = 0.005
+XFADE_HALF = round(0.0075 * AUDIO_RATE)  # half of the 15 ms equal-power crossfade at a real cut, in samples
 CRF = 16
 MUSIC_FADE_IN_S = 0.5
 MUSIC_FADE_OUT_S = 1.5
@@ -456,6 +460,85 @@ def continuous_joins(base: list) -> set[int]:
     return out
 
 
+def voice_segment(k: int, c: VideoClip, a, fps: Fraction, total: int, joins: set[int], src_len: int | None) -> tuple[int, int, str]:
+    """Base clip k's voice as (output start sample, length, filter chain after the source label).
+
+    The segment covers [at_f, at_f + dur_f) of its AudioClip, plus a 7.5 ms source handle past each edge that gets a
+    centred equal-power (quarter-sine) fade: where two segments meet at a real cut the two fades are one 15 ms
+    crossfade, and where an edge lies inside another segment's sound (J/L) it fades in or out under it. No handle at a
+    continuous join (the sound runs on), at the reel's first and last sample, under a freeze, on a retimed clip, or
+    where the source has none: those keep the old in-segment 5 ms fade (or none at a join)."""
+    p0, p1 = tb.frame_to_sample(a.at_f, fps), tb.frame_to_sample(a.at_f + a.dur_f, fps)
+    n = p1 - p0
+    start = tb.frame_to_sample(tb.us_to_frame(a.src_in_us, fps), fps)
+    held = min(n, tb.frame_to_sample(c.hold_f, fps)) if c.hold_f else 0
+    content = n - held  # the sound stops under a freeze frame (room tone and music carry on)
+    plain = a.speed == 1.0 and c.speed == 1.0 and not c.speed_to
+    head_join = k in joins and a.at_f == c.at_f
+    tail_join = k + 1 in joins and a.at_f + a.dur_f == c.at_f + c.dur_f
+    pre = XFADE_HALF if not head_join and p0 > 0 and plain and start >= XFADE_HALF else 0
+    post = XFADE_HALF if (not tail_join and p1 < total and plain and not held
+                          and (src_len is None or start + content + XFADE_HALF <= src_len)) else 0
+    fades = []  # the 5 ms fades are spelled as the old renderer spelled them
+    if pre:
+        fades.append(f"afade=t=in:ss=0:ns={2 * pre}:curve=qsin")
+    elif not head_join:
+        fades.append(f"afade=t=in:d={EDGE_FADE_S}")
+    if post:
+        fades.append(f"afade=t=out:ss={pre + content - post}:ns={2 * post}:curve=qsin")
+    elif not tail_join:
+        fades.append(f"afade=t=out:st={max(0.0, (pre + content) / AUDIO_RATE - EDGE_FADE_S):.6f}:d={EDGE_FADE_S}")
+    if plain:
+        src_n, tempo = pre + content + post, ""
+    else:
+        src_n = round(content * a.speed)
+        tempo = "".join(f",atempo={f:.6f}" for f in atempo_chain(a.speed)) + f",atrim=end_sample={content}" if a.speed != 1.0 else ""
+    gain = [f"volume={a.gain_db}dB"] if a.gain_db else []
+    chain = (f"atrim=start_sample={start - pre}:end_sample={start - pre + src_n},asetpts=PTS-STARTPTS{tempo},"
+             + ",".join(fades + gain + [f"apad=whole_len={pre + n + post}"]))
+    return p0 - pre, pre + n + post, chain
+
+
+def voice_track(segments: list[tuple[int, int, str]], total: int, out: str) -> list[str]:
+    """Filter statements summing the voice segments (labels `[s{k}]`, placed at their start samples) into `[out]`.
+
+    Segments that never overlap share a track: each track is a concat of silence gaps and segments, so ffmpeg holds
+    only one segment at a time per track (a per-segment full-length delay would buffer the whole reel per segment).
+    Overlaps (crossfades, J/L) go to a second or third track; the tracks are summed with amix normalize=0 — an exact
+    sum: outside an overlap every other track is digital zero, so the result is the segment's own samples."""
+    tracks: list[list[int]] = []
+    ends: list[int] = []
+    for k in sorted(range(len(segments)), key=lambda j: segments[j][0]):
+        s, n, _chain = segments[k]
+        t = next((j for j, e in enumerate(ends) if e <= s), None)
+        if t is None:
+            tracks.append([])
+            ends.append(0)
+            t = len(tracks) - 1
+        tracks[t].append(k)
+        ends[t] = s + n
+    stmts, outs = [], []
+    for t, ks in enumerate(tracks):
+        pieces, cursor = [], 0
+        for k in ks + [None]:
+            s = segments[k][0] if k is not None else total
+            if s > cursor:
+                lbl = f"vg{t}_{len(pieces)}"
+                stmts.append(f"anullsrc=r={AUDIO_RATE}:cl=stereo,atrim=end_sample={s - cursor},aformat=sample_fmts=fltp[{lbl}]")
+                pieces.append(f"[{lbl}]")
+            if k is not None:
+                pieces.append(f"[s{k}]")
+                cursor = s + segments[k][1]
+        joined = f"concat=n={len(pieces)}:v=0:a=1," if len(pieces) > 1 else ""
+        stmts.append("".join(pieces) + f"{joined}atrim=end_sample={total}[vt{t}]")
+        outs.append(f"[vt{t}]")
+    if len(outs) == 1:
+        stmts.append(f"{outs[0]}anull[{out}]")
+    else:
+        stmts.append("".join(outs) + f"amix=inputs={len(outs)}:normalize=0:duration=first:dropout_transition=0[{out}]")
+    return stmts
+
+
 def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = None, crf: int = CRF,
                   room_tone: dict[str, tuple[int, int, float]] | None = None, finish_audio: bool = True,
                   luts: dict[str, Path] | None = None, stems_dir: Path | None = None, scenes: dict | None = None,
@@ -544,6 +627,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
     bounds = tb.audio_bounds(tb.layout_segments([c.dur_f for c in base]), fps)
     joins = continuous_joins(base)  # clip k continues clip k-1's sound with no gap: no fade there (a dip would tick)
     concat_in, rt_in = [], []
+    voice_segs: list[tuple[int, int, str]] = []
     for k, (c, (s0, s1)) in enumerate(zip(base, bounds)):
         w, h = sizes[c.asset]
         head, tail = _windows(c, tl)
@@ -575,18 +659,14 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         a = voice.get(c.id[2:])
         if a is None:
             raise RenderError(f"no voice audio for {c.id}")
-        start = tb.frame_to_sample(tb.us_to_frame(a.src_in_us, fps), fps)
-        n = s1 - s0
-        held = min(n, tb.frame_to_sample(c.hold_f, fps)) if c.hold_f else 0
-        content = n - held  # the sound stops under a freeze frame (room tone and music carry on)
-        fade_out = max(0.0, content / AUDIO_RATE - EDGE_FADE_S)
-        gain = f",volume={a.gain_db}dB" if a.gain_db else ""
-        src_n = round(content * a.speed)
-        tempo = "".join(f",atempo={f:.6f}" for f in atempo_chain(a.speed)) + f",atrim=end_sample={content}" if a.speed != 1.0 else ""
-        fades = ",".join(([] if k in joins else [f"afade=t=in:d={EDGE_FADE_S}"]) + ([] if k + 1 in joins else [f"afade=t=out:st={fade_out:.6f}:d={EDGE_FADE_S}"]))
-        graph.append(f"[{a_label[voice_src[c.asset]].pop(0)}]atrim=start_sample={start}:end_sample={start + src_n},asetpts=PTS-STARTPTS{tempo},"
-                     f"{fades + ',' if fades else ''}{gain.lstrip(',')}{',' if gain else ''}apad=whole_len={n}[a{k}]")
-        concat_in.append(f"[v{k}][a{k}]")
+        if a.at_f < 0 or a.at_f + a.dur_f > tl.duration_f or a.dur_f <= 0:
+            raise RenderError(f"voice {a.id} [{a.at_f}, {a.at_f + a.dur_f}) lies outside the reel")
+        n = s1 - s0  # the picture's slot: room tone follows the picture
+        dur_us = tl.assets[c.asset].duration_us
+        pos, length, chain = voice_segment(k, c, a, fps, total_samples, joins, tb.us_to_sample(dur_us) if dur_us else None)
+        graph.append(f"[{a_label[voice_src[c.asset]].pop(0)}]{chain}[s{k}]")
+        voice_segs.append((pos, length, chain))
+        concat_in.append(f"[v{k}]")
         if room_tone:
             if c.asset in room_tone:
                 r0, r1, _db = room_tone[c.asset]
@@ -599,7 +679,8 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
             else:
                 graph.append(f"anullsrc=r={AUDIO_RATE}:cl=stereo,atrim=end_sample={n},aformat=sample_fmts=fltp[rt{k}]")
             rt_in.append(f"[rt{k}]")
-    graph.append("".join(concat_in) + f"concat=n={len(base)}:v=1:a=1[vcat][vraw]")
+    graph.append("".join(concat_in) + f"concat=n={len(base)}:v=1:a=0[vcat]")
+    graph += voice_track(voice_segs, total_samples, "vraw")
     # full-frame b-roll: time-shifted to its slot and laid over the cut (the voice underneath is untouched)
     cur = "vcat"
     for j, c in enumerate([] if audio_only else brolls):
