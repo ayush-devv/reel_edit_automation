@@ -35,6 +35,48 @@ This note turns that manual work into engine behaviour. It builds on `docs/archi
 
 ## 3. Design
 
+### 3.0 Editing "the way" the owner's references do: a motion track in timeline.json
+Six reference reels the owner chose are decoded in `~/Downloads/reel-decode-*/decoded_timeline.json`; `~/Downloads/reel-decodes-compared.html` compares them. Five of the six share one grammar:
+- every line is shown, not just captioned;
+- something sits behind the speaker, or the background is swapped;
+- the key word changes typeface;
+- things appear on the noun as it is spoken;
+- few transitions, but designed ones;
+- a two- or three-colour system;
+- sound effects only on visible events.
+
+The sixth (a multicam podcast) uses silent reaction cutaways under the speaking voice.
+
+To edit that way, not copy it, the timeline needs a **motion track of kit elements**. Each is typed, anchored to words, validated and rendered by the kit:
+
+```json
+"motion": [
+  {"id": "m01", "kit": "number_tiles", "band": "lower", "from_word": 31, "to_word": 77,
+   "props": {"items": ["Enjoyment", "Satisfaction", "Meaning"], "reveal_on_words": [52, 61, 70], "dock": "tracker"}},
+  {"id": "m02", "kit": "keyword_swap", "word": 18, "props": {"face": "script", "color_role": "problem"}},
+  {"id": "m03", "kit": "behind_text", "from_word": 0, "to_word": 9, "props": {"text": "PLEASURE ≠ HAPPINESS"}},
+  {"id": "m04", "kit": "icon_pop", "word": 44, "props": {"icon": "slot-machine", "position": "beside_face"}},
+  {"id": "m05", "kit": "callout_line", "from_word": 80, "to_word": 86, "props": {"label": "the happiness paradox", "target": "face"}}
+],
+"motion_custom": [{"id": "h01", "component": "motion/hero_payoff.tsx", "from_word": 120, "to_word": 140}],
+"background": [{"from_word": 0, "to_word": 9, "mode": "blur" }],
+"sound_events": "derived from the motion track (§3.5), not written by hand"
+```
+
+- **Kit elements cover most beats.** The validator checks them like any finish element: word anchors, bands, overlaps, style limits.
+- **Custom components are for 1–2 hero moments**, with the sandbox and checks of §3.3–3.4.
+- **The decoded references become few-shot examples for the finish pass**, as "said → shown" pairs: "please stop posting static images" → a post screen whose Upload button turns into "Stop!!!". The examples teach the mapping, not a layout to copy.
+
+**Styles distilled from the references,** each a house style + editor rules + kit set + sound palette + pace targets:
+
+| Style | From | Needs as input |
+|---|---|---|
+| `list-tips` | cyberrshavkat | transcript only |
+| `big-word` | marcel_grauu | transcript (+ optional screen recordings) |
+| `keyword-explainer` | david23garci, digithronex | transcript + icon pack (+ matting for background swaps) |
+| `creator-tutorial` | fardinpathan | product screens / design images / generated clips |
+| `podcast-natural` | shallu_nishapodcast | a second camera angle (reaction L-cuts, Track D), language from the brief |
+
 ### 3.1 The beat-map contract (engine → Claude)
 Compile already knows every fact the hand-written motion used. It writes `timeline/beats.json`: one record per story item. Per item:
 - **Story:** beat label and the scene it belongs to.
