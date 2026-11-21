@@ -46,6 +46,58 @@ def crop_y(props: dict, src_h: int, out_h: int) -> int:
     return int(min(max(target, lo), hi)) if lo <= hi else int(min(max(target, 0), src_h - out_h))
 
 
+def stack_windows(props: dict, src_h: int, out_h: int) -> list[dict]:
+    """Split-screen spans of the master, re-framed for a shorter variant frame: each half keeps its own face, cropped to
+    half the variant's height around it (the master's halves are 960 px; a 4:5 or 1:1 window can't hold both faces whole,
+    so a stack stays a stack and each half shrinks instead). Per span: frames, the seam (px, master), the two crop tops
+    (px, inside each master half) and the variant's half heights."""
+    from reel import framing
+
+    ht = out_h // 2 // 2 * 2
+    hb = out_h - ht
+    out = []
+    for s in props.get("faces", []):
+        if s.get("layout") != "stack" or len(s.get("boxes") or []) != 2:
+            continue
+        seam = round(s.get("seam_y", 0.5) * src_h)
+        top, bot = s["boxes"]
+        ya = (top["y"] + top["h"] / 2) * src_h - framing.STACK_FACE_Y * ht
+        yb = (bot["y"] + bot["h"] / 2) * src_h - seam - framing.STACK_FACE_Y * hb
+        out.append({"start_f": s["start_f"], "end_f": s["end_f"], "seam": seam, "ht": ht, "hb": hb,
+                    "ya": int(min(max(ya, 0), seam - ht)), "yb": int(min(max(yb, 0), src_h - seam - hb))})
+    return out
+
+
+def _y_map(y: float, h: float, src_h: int, out_h: int, crop_y: int, win: dict | None) -> tuple[float, float]:
+    """A normalised (y, h) of the master → the variant frame: through the one crop window, or a split screen's halves."""
+    if win is None:
+        return (y * src_h - crop_y) / out_h, h * src_h / out_h
+    if y * src_h < win["seam"]:
+        return (y * src_h - win["ya"]) / out_h, h * src_h / out_h
+    return (win["ht"] + y * src_h - win["seam"] - win["yb"]) / out_h, h * src_h / out_h
+
+
+def _variant_vf(w: int, h: int, y: int, wins: list[dict]) -> list[str]:
+    """ffmpeg args re-framing the master base: one crop window; split-screen spans re-stack their two halves on top."""
+    if not wins:
+        return ["-vf", f"crop={w}:{h}:0:{y}"]
+    from reel import framing
+
+    def expr(key: str) -> str:
+        e = "0"
+        for wn in reversed(wins):
+            e = f"if(between(n,{wn['start_f']},{wn['end_f'] - 1}),{wn[key]},{e})"
+        return e
+
+    ht, hb, seam = wins[0]["ht"], wins[0]["hb"], wins[0]["seam"]
+    d = framing.STACK_DIVIDER_PX
+    on = "+".join(f"between(n,{wn['start_f']},{wn['end_f'] - 1})" for wn in wins)
+    fc = (f"[0:v]split[vm][vs];[vm]crop={w}:{h}:0:{y}[vmc];[vs]split[vt][vb];[vt]crop={w}:{ht}:0:'{expr('ya')}'[vtc];"
+          f"[vb]crop={w}:{hb}:0:'{seam}+{expr('yb')}'[vbc];[vtc][vbc]vstack,drawbox=x=0:y={ht - d // 2}:w={w}:h={d}:color={framing.STACK_DIVIDER}:t=fill[vst];"
+          f"[vmc][vst]overlay=0:0:enable='{on}'[v]")
+    return ["-filter_complex", fc, "-map", "[v]", "-map", "0:a?"]
+
+
 def make_variant(ws, tl: Timeline, name: str) -> dict:
     prof = PROFILES[name]
     w, h = prof["size"]
@@ -53,29 +105,45 @@ def make_variant(ws, tl: Timeline, name: str) -> dict:
     out_dir.mkdir(parents=True, exist_ok=True)
     t0 = time.time()
     props_main = json.loads(ws.path("render", "overlay.props.json").read_text())
-    y = crop_y(props_main, tl.height, h)
+    y = crop_y({**props_main, "faces": [s for s in props_main.get("faces", []) if s.get("layout") != "stack"]}, tl.height, h)
+    wins = stack_windows(props_main, tl.height, h)
     base = out_dir / "base.mov"
     tmp = tmp_path_for(base)
-    tools.ffmpeg(["-y", "-i", str(ws.path("render", "base.mov")), "-vf", f"crop={w}:{h}:0:{y}", "-c:v", "prores_ks", "-profile:v", "2",
+    tools.ffmpeg(["-y", "-i", str(ws.path("render", "base.mov")), *_variant_vf(w, h, y, wins), "-c:v", "prores_ks", "-profile:v", "2",
                   "-pix_fmt", "yuv422p10le", "-c:a", "copy", str(tmp)])
     tmp.replace(base)
     vtl = tl.model_copy(update={"width": w, "height": h})
     props = copy.deepcopy(props_main) | {"width": w, "height": h, "safe": prof["safe"]}
-    # faces/text zones move with the crop: shift and rescale their y into the variant frame
-    for span in props["faces"]:
-        for key in ("box",):
-            b = span.get(key)
-            if b:
-                span[key] = {**b, "y": (b["y"] * tl.height - y) / h, "h": b["h"] * tl.height / h}
-        span["text"] = [{**z, "y": (z["y"] * tl.height - y) / h, "h": z["h"] * tl.height / h} for z in span.get("text", [])]
-    for g in props.get("graphics", []):  # point callouts aim at a spot in the picture: it moves with the crop too
-        if g.get("kind") == "callout" and g.get("position") == "point" and g.get("y", -1) >= 0:
-            g["y"] = min(1.0, max(0.0, (g["y"] * tl.height - y) / h))
+    shift_props(props, tl.height, h, y, wins)
     ov = out_dir / "overlay.mov"
     overlay.render_overlay(props, ov, public_dir=ws.root)
     final = ws.path("export", "variants", f"reel_{name}.mp4")
     meta = overlay.composite(vtl, base, ov, final)
     return meta | {"variant": name, "crop_y": y, "variant_s": round(time.time() - t0, 1)}
+
+
+def shift_props(props: dict, src_h: int, h: int, y: int, wins: list[dict]) -> None:
+    """Faces, text zones and point callouts move with the crop (in place): their y shifts and rescales into the variant
+    frame; inside a split-screen span, through the half they are in, and the seam moves to the variant's seam."""
+
+    def win_at(f: int) -> dict | None:
+        return next((wn for wn in wins if wn["start_f"] <= f < wn["end_f"]), None)
+
+    for span in props["faces"]:
+        win = win_at(span["start_f"]) if span.get("layout") == "stack" else None
+        for key in ("box",):
+            b = span.get(key)
+            if b:
+                yy, hh = _y_map(b["y"], b["h"], src_h, h, y, win)
+                span[key] = {**b, "y": yy, "h": hh}
+        if span.get("boxes"):
+            span["boxes"] = [{**b, **dict(zip(("y", "h"), _y_map(b["y"], b["h"], src_h, h, y, win)))} for b in span["boxes"]]
+        if win:
+            span["seam_y"] = round(win["ht"] / h, 4)
+        span["text"] = [{**z, **dict(zip(("y", "h"), _y_map(z["y"], z["h"], src_h, h, y, win)))} for z in span.get("text", [])]
+    for g in props.get("graphics", []):  # point callouts aim at a spot in the picture: it moves with the crop too
+        if g.get("kind") == "callout" and g.get("position") == "point" and g.get("y", -1) >= 0:
+            g["y"] = min(1.0, max(0.0, _y_map(g["y"], 0.0, src_h, h, y, win_at(g["start_f"]))[0]))
 
 
 def review_copy(ws, tl: Timeline, verdict: str | None) -> dict:

@@ -489,7 +489,7 @@ def add_beat_pulses(video: list[VideoClip], meta: dict, offset_us: int, total_f:
         if not 0 < f < total_f:
             continue
         clip = next((c for c in base if c.at_f <= f < c.at_f + c.dur_f), None)
-        if clip is None:
+        if clip is None or clip.layout == "stack":
             continue
         k = f - clip.at_f
         if k + PULSE_UP_F + PULSE_DOWN_F >= clip.dur_f - clip.hold_f:
@@ -617,6 +617,12 @@ def compile_timeline(
         vclips.setdefault(it.id, []).append(v)
     total = segments[-1].out_end if segments else 0
 
+    # ---- split-screen layouts: every shot of a stacked item (no zoom on a stack: no jump-cut zoom or beat pulse either)
+    stacked = {lay.item for lay in finish.layouts}
+    for item_id in stacked:
+        for v in vclips.get(item_id, []):
+            v.layout = "stack"
+
     def shot_of(item_id: str, wi: int) -> int:
         shots = item_seg[item_id]
         return next((k for k, s in enumerate(shots) if s[3] <= wi <= s[4]), len(shots) - 1)
@@ -637,6 +643,8 @@ def compile_timeline(
     for p in finish.punch_ins:
         by_shot.setdefault((p.item, shot_of(p.item, p.at_word)), []).append(p)
     for item_id, shots in vclips.items():
+        if item_id in stacked:
+            continue
         carried = 1.0
         for n, clip in enumerate(shots):
             ps = sorted(by_shot.get((item_id, n), []), key=lambda p: p.at_word)

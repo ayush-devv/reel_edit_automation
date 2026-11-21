@@ -21,7 +21,8 @@ from reel import brief as brief_mod
 from reel.compile import ClipInfo, dry_run
 from reel.schemas.perception import WordTable
 from reel.schemas.plan import FinishPlan, Revision, StoryPlan
-from reel.validate import Issue, apply_story_patch, errors, story_seconds, validate_finish, validate_story, validate_style
+from reel.validate import (Issue, apply_story_patch, errors, layout_face_issues, stackable_items, story_seconds, validate_finish, validate_story,
+                           validate_style)
 from reel.workspace import Workspace, atomic_write_bytes, atomic_write_json
 
 PERSONAS = Path(__file__).parent / "personas"
@@ -164,6 +165,11 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "- Transitions: hard cut (default, nothing to add); `flash`, `zoom`, `whip`, `blur`, `dip_to_black`, `dip_to_white` (bright reset), `glitch` (RGB split + noise; tech/energy) — 2–15 frames, centred on the cut. Use rarely, on a real beat change.",
              "- Hook title: a short on-screen title over the opening line (≤ 7 words, ≤ 42 chars), or \"\" for none; style `card` or `behind` (behind the speaker's head — needs a clearly visible person).",
              "- Punch-ins: yes (scale 1.0–2.0, instant or ramped).",
+             "- Split screen (`layouts`: {item, layout: `stack`, reason}; default none): the two people of a wide two-shot one above the other, each framed on "
+             "their own face (left person on top) — reactions, debates, host–guest exchanges where both faces matter. Only for items whose shot shows both "
+             "people the whole time (validated against the face data); never for single-speaker items; no punch-ins or zoom transitions on a stacked item. "
+             + (f"Items that qualify in this reel: {', '.join(stackable)}." if (stackable := stackable_items(inp.ws, story, inp.words))
+                else "No item in this reel qualifies: leave `layouts` empty."),
              "- Texture (whole reel, in `grade`): `grain` 0–0.6 (0.15–0.3 = filmic texture), `vignette` 0–0.7 (darker corners, eye to centre). 0 = off.",
              "- Footage effects (`effects`, on a word window inside one item, intensity 0–1): `shake` (decaying camera shake, ≤ 1.5 s — impact or punchline), "
              "`rgb_split` (≤ 0.7 s — glitchy/tech energy), `exposure_pulse` (bright hit peaking on the first word — a beat or reveal), "
@@ -338,6 +344,7 @@ def _check_story(inp: Inputs):
 def _check_finish(inp: Inputs, story: StoryPlan):
     def check(fin: FinishPlan) -> list[Issue]:
         issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
+        issues += layout_face_issues(inp.ws, fin, story, inp.words)  # split screens need two people on screen (perception)
         if inp.style is not None:  # house style: locked fields are errors, the rest warnings; brand-kit fields skipped
             issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
         if fin.hook_title.style == "behind" and fin.hook_title.text.strip() and story.items:

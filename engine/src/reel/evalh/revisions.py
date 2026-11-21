@@ -81,8 +81,8 @@ def _compile(ws, options, inp=None):
 
 
 def _video_changes(old, new) -> list[tuple[int, int]]:
-    """Output frame spans whose picture source changed (cuts, punch-ins, speed): differing video clips."""
-    key = lambda v: (v.at_f, v.dur_f, v.src_in_us, v.src_out_us, tuple((k.f, k.v) for k in v.scale), v.speed)  # noqa: E731
+    """Output frame spans whose picture source changed (cuts, punch-ins, speed, layout): differing video clips."""
+    key = lambda v: (v.at_f, v.dur_f, v.src_in_us, v.src_out_us, tuple((k.f, k.v) for k in v.scale), v.speed, v.layout)  # noqa: E731
     from reel.rediff import _merge
 
     a, b = {key(v) for v in old.video}, {key(v) for v in new.video}

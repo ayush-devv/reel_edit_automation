@@ -280,13 +280,22 @@ def proof_words(proof: list[dict], confirmed: dict) -> GateResult:
 
 
 def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
-    """Median face box per clip, grown by the clip's largest punch-in around the face centre."""
+    """Median face box per clip, grown by the clip's largest punch-in around the face centre. A split screen (never
+    zoomed) checks both faces, each against its own half: the seam cutting a face is the failure there."""
     fps = tb.parse_rate(tl.fps)
     bad = []
     clips = [c for c in tl.video if c.id.startswith("v_")]
     for span in faces_props:
         box = span.get("box")
         c = next((c for c in clips if c.at_f <= span["start_f"] < c.at_f + c.dur_f), None)
+        if span.get("layout") == "stack" and span.get("boxes"):
+            seam = span.get("seam_y", 0.5)
+            for b, (lo, hi) in zip(span["boxes"], ((0.0, seam), (seam, 1.0))):
+                tol_x, tol_y = 0.05 * b["w"], 0.05 * b["h"]
+                if b["x"] < -tol_x or b["x"] + b["w"] > 1 + tol_x or b["y"] < lo - tol_y or b["y"] + b["h"] > hi + tol_y:
+                    bad.append(tc(span["start_f"], fps))
+                    break
+            continue
         if not box or c is None:
             continue
         s = max([k.v for k in c.scale] + [1.0])
@@ -296,7 +305,7 @@ def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
         if min(x0, y0) < -0.05 * box["w"] or max(x1, y1) > 1 + 0.05 * box["w"]:
             bad.append(tc(span["start_f"], fps))
     return GateResult("face_cut", not bad, detail=f"{len(bad)} clip(s) crop the face", at=bad, fixable=True,
-                      fix_hint="Reduce the punch-in scale on these clips.")
+                      fix_hint="Reduce the punch-in scale on these clips (a split screen: remove that item's stack layout).")
 
 
 # ------------------------------------------------------------------ gates on pixels
@@ -310,6 +319,13 @@ def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
 
 MASK_PAD = 30
 CAPTION_TOP = 0.58  # Graphics.tsx captionTop: graphics are placed above this share of the height
+SEAM_CAPTION_CLEAR = 140  # split screen (Graphics.tsx): graphics end this many px above the seam, where the captions are
+
+
+def _caption_top(faces: list[dict], f: int, H: float) -> float:
+    """Graphics.tsx captionTop for a graphic starting at frame f: above the seam captions on a split screen."""
+    s = _span_at(faces, f)
+    return s.get("seam_y", 0.5) * H - SEAM_CAPTION_CLEAR if s and s.get("layout") == "stack" else CAPTION_TOP * H
 
 
 def _span_at(faces: list[dict], f: int) -> dict | None:
@@ -328,10 +344,10 @@ def _clear_of(top: float, h: float, boxes: list[dict], H: float, direction: int,
     return min(max(t, min_top), max_bottom - h)
 
 
-def _place_clear(top: float, h: float, face: dict | None, tl: Timeline, safe: dict) -> float:
+def _place_clear(top: float, h: float, face: dict | None, tl: Timeline, safe: dict, caption_top: float | None = None) -> float:
     """Graphics.tsx placeClear: keep a block off the face and above the caption band."""
     H = tl.height
-    min_top, max_top = safe["top"], CAPTION_TOP * H - h - 16
+    min_top, max_top = safe["top"], (CAPTION_TOP * H if caption_top is None else caption_top) - h - 16
     t = min(max(top, min_top), max_top)
     if not face:
         return t
@@ -351,6 +367,7 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
     st, sl, sr = safe["top"], safe["left"], safe["right"]
     safe_w = W - sl - sr
     face = (_span_at(faces, g.start_f) or {}).get("box")
+    ct = _caption_top(faces, g.start_f, H)
     k = g.kind
     if k == "progress_bar":
         return [(0, 0, W, 40)]
@@ -368,24 +385,24 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
             left = right + size * 0.2 if right + size * 0.2 + size <= W - sr else face["x"] * W - size * 1.2
             top = max(st, face["y"] * H - size * 0.3)
         else:
-            top = _place_clear(top, size, face, tl, safe)
+            top = _place_clear(top, size, face, tl, safe, ct)
         left = min(max(left, sl), W - sr - size)
-        top = min(max(top, st), CAPTION_TOP * H - size)
+        top = min(max(top, st), ct - size)
         return [(left - 60, top - 60, left + size + 60, top + size + 60)]  # float ±12, back-out overshoot, shadow
     if k == "keyword_card":
         words = g.text.split()
         size = _js_round(min(124, (safe_w - 40) / (max(1, len(g.text)) * 0.68 + len(words) * 0.24 + 0.6)))
-        top = _place_clear(0.46 * H if g.position == "center" else st + 90, size * 1.25, face, tl, safe)
+        top = _place_clear(0.46 * H if g.position == "center" else st + 90, size * 1.25, face, tl, safe, ct)
         return [(0, top - 40 - P, W, top + size * 1.05 * 1.6 + P)]  # words rise from 60 % below, exit 40 px up
     if k == "lower_third":
         role = len(re.split(r"\s+[·|—–-]\s+", g.text)) > 1
-        top = _place_clear(st + 40, 130 if role else 90, face, tl, safe)
+        top = _place_clear(st + 40, 130 if role else 90, face, tl, safe, ct)
         return [(sl + 20 - P, top - P, W - sr + P, top + 160 + P)]
     if k == "counter":
         pre, _, post = g.text.partition("{n}")
         chars = len(pre) + len(post) + len(str(int(abs(g.value))))  # fewest characters → the largest size it can take
         size = _js_round(min(150, (safe_w - 20) / max(1, chars * 0.66)))
-        top = _place_clear(0.46 * H if g.position == "center" else st + 80, size * 1.2, face, tl, safe)
+        top = _place_clear(0.46 * H if g.position == "center" else st + 80, size * 1.2, face, tl, safe, ct)
         return [(0, top - 0.15 * size - P, W, top + size * 1.35 + P)]  # pops 0.6 → ~1.1× around its centre
     if k == "cta_card":  # style=card counts as full-screen (skip_windows); the pill slams in from 2.2× around its centre
         hc = 58 * 1.2 * 2 + 36
@@ -408,7 +425,7 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
             xs, ys = (min(sx, ex) - 46, max(sx, (sx + ex) / 2 + 60, ex)), (min(sy, ey) - 46, max(sy, ey) + 46)
         rects = [(xs[0] - 40, ys[0] - 40, xs[1] + 40, ys[1] + 40)]  # stroke 11, drop shadow, −3° tilt
         if g.text:
-            label_top = min(cy + ry + 30, CAPTION_TOP * H - 70)
+            label_top = min(cy + ry + 30, ct - 70)
             lw = len(g.text) * 48 * 0.62 + 36
             rects.append((W / 2 - lw / 2 - P, label_top - 10, W / 2 + lw / 2 + P, label_top + 80))
         return rects
@@ -527,13 +544,13 @@ def caption_pixels_from(tl: Timeline, ov: dict, bg: dict, faces_props: list[dict
             low.append(tc(f, fps))
         # caption over face
         span = next((s for s in faces_props if s["start_f"] <= f < s["end_f"]), None)
-        fb = (span or {}).get("box")
-        if fb:
+        for fb in (span or {}).get("boxes") or ([span["box"]] if span and span.get("box") else []):  # split screen: both faces
             fy0, fy1 = int(fb["y"] * h), int((fb["y"] + fb["h"]) * h)
             fx0, fx1 = int(fb["x"] * w), int((fb["x"] + fb["w"]) * w)
             face_a = a[max(0, fy0):fy1, max(0, fx0):fx1]
             if face_a.size and float((face_a > thr).mean()) > FACE_OVERLAP_MAX:
                 over_face.append(tc(f, fps))
+                break
         # safe zone (px on the 1080x1920 grid, scaled to the sample)
         k = w / tl.width
         if (y0 < safe["top"] * k or y1 > h - safe["bottom"] * k or x0 < safe["left"] * k or x1 > w - safe["right"] * k):

@@ -81,6 +81,7 @@ def reorder(story: StoryPlan, fin: FinishPlan, order: list[str]) -> tuple[StoryP
         "punch_ins": keep_bound("punch_ins", fin.punch_ins), "speeds": keep_bound("speeds", fin.speeds),
         "holds": keep_bound("holds", fin.holds), "sfx": keep_bound("sfx", fin.sfx), "broll": keep_bound("broll", fin.broll),
         "effects": keep_bound("effects", fin.effects), "graphics": graphics, "transitions": transitions,
+        "layouts": keep_bound("layouts", fin.layouts),
         "captions": fin.captions.model_copy(update={"emphasis_words": emphasis}),
     })
     return new_story, new_fin, {"dropped": dropped, "removed": counts}
@@ -161,6 +162,8 @@ def cut_words(story: StoryPlan, fin: FinishPlan, item_id: str, remove: list[list
         + rebind("graphics", [g for g in fin.graphics if g.kind.value not in WHOLE_REEL_GRAPHICS], "from_word", "to_word"),
         "sfx": sfx,
         "holds": [h.model_copy(update={"item": ids[-1]}) if h.item == item_id else h for h in fin.holds],
+        # a split screen covers the whole line: every part keeps it
+        "layouts": [x for lay in fin.layouts for x in ([lay.model_copy(update={"item": pid}) for pid in ids] if lay.item == item_id else [lay])],
         "transitions": [t.model_copy(update={"after_item": ids[-1]}) if t.after_item == item_id else t for t in fin.transitions],
         "captions": fin.captions.model_copy(update={"emphasis_words": [w for w in fin.captions.emphasis_words if w not in gone]}),
     })

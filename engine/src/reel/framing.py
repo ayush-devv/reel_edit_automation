@@ -41,8 +41,9 @@ class Shot:
     start_f: int  # clip-relative output frame where this shot starts
     centre: tuple[float, float]  # normalised source coords
     box: dict | None  # median largest-face box (normalised source coords)
-    layout: str = "crop"  # crop | fill
+    layout: str = "crop"  # crop | fill | stack
     path: list[tuple[int, float]] | None = None  # tracked crop: (clip-relative frame, centre x) keyframes
+    boxes: tuple[dict, dict] | None = None  # stack: (top, bottom) face boxes, normalised source coords (left face on top)
 
 
 def _largest(faces: list[dict]) -> dict | None:
@@ -218,3 +219,114 @@ def piecewise(values: list[float], starts: list[int], var: str = "n", fmt: str =
     for v, nxt in zip(reversed(values[:-1]), reversed(starts[1:])):
         expr = f"if(lt({var},{nxt}),{fmt.format(v)},{expr})"
     return expr
+
+
+# ------------------------------------------------------------------ split screen (finish.layouts: "stack")
+# Two people in one wide shot become two crops of the same frame, one above the other: the LEFT person on top, the right
+# one below (a fixed rule, so people never swap halves across a camera cut or a jump cut), each crop centred on its own
+# face, joined with vstack and a thin neutral divider. No zoom on a stack: punch-ins are refused by the validator
+# (reel.validate.validate_layouts); jump-cut zooms, beat pulses and zoom transitions leave stacked clips alone.
+
+STACK_MIN_RATIO = FILL_MIN_RATIO  # the smaller face is at least this share of the larger one's area (not a face in the background)
+STACK_MIN_FACE_W = 0.04  # each face is at least this share of the source width
+STACK_MIN_SHARE = 0.9  # validator: two such faces in at least this share of the item's face samples …
+STACK_MIN_SAMPLES = 4  # … and at least this many samples to judge from
+STACK_RENDER_SHARE = 0.5  # render: a framing segment with fewer two-face samples falls back to the normal framing
+STACK_FACE_Y = 0.42  # face centre at this share of its half's height (the chin clears the caption line on the seam)
+STACK_MAX_ZOOM = 1.5  # each half may zoom in this far past cover scale so the other person leaves its window
+STACK_DIVIDER_PX = 4
+STACK_DIVIDER = "0x101010"  # neutral near-black (the brand accent does not reach the base renderer)
+
+
+def face_pair(faces: list[dict] | None) -> tuple[dict, dict] | None:
+    """(left, right) when one face sample shows two people side by side: the two largest faces, comparable in size,
+    each wide enough, their boxes not overlapping horizontally. None otherwise."""
+    fs = sorted(faces or [], key=lambda b: b["w"] * b["h"], reverse=True)[:2]
+    if len(fs) < 2 or fs[1]["w"] * fs[1]["h"] < STACK_MIN_RATIO * fs[0]["w"] * fs[0]["h"]:
+        return None
+    a, b = sorted(fs, key=_cx)
+    if min(a["w"], b["w"]) < STACK_MIN_FACE_W or a["x"] + a["w"] > b["x"]:
+        return None
+    return a, b
+
+
+def stack_pair(window: list[dict], min_share: float = STACK_RENDER_SHARE) -> tuple[dict, dict] | None:
+    """Median (left, right) face boxes of a stretch, when enough of its samples show the two people."""
+    pairs = [p for s in window if (p := face_pair(s.get("faces")))]
+    if not window or not pairs or len(pairs) < min_share * len(window):
+        return None
+    return _median_box([p[0] for p in pairs]), _median_box([p[1] for p in pairs])
+
+
+def stack_shots(c: VideoClip, fps: Fraction, cuts_us: list[int], samples: list[dict],
+                fallback: tuple[float, float] = DEFAULT_CENTRE) -> list[Shot] | None:
+    """A stacked clip, one shot per camera segment: `stack` where the segment shows the two people, else a static crop on
+    its largest face (a plan that skipped the face rule still renders). None when no segment can be stacked."""
+    src0, src1 = c.src_in_us, c.src_out_us
+    bounds = [src0] + [u for u in sorted(cuts_us) if src0 < u < src1] + [src1]
+    out: list[Shot] = []
+    prev = fallback
+    for a, b in zip(bounds, bounds[1:]):
+        window = [s for s in samples if a <= s["t_us"] < b]
+        start_f = tb.src_to_out_frame(a - src0, fps, c.speed, c.speed_to, src1 - src0)
+        if out and start_f <= out[-1].start_f:
+            continue
+        pair = stack_pair(window)
+        if pair:
+            top = pair[0]
+            out.append(Shot(start_f, (_cx(top), top["y"] + top["h"] / 2), dict(top), "stack", boxes=(dict(pair[0]), dict(pair[1]))))
+            prev = out[-1].centre
+            continue
+        boxes = [bx for s in window if (bx := _largest(s.get("faces") or []))]
+        box = _median_box(boxes) if boxes else None
+        centre = (_cx(box), box["y"] + box["h"] / 2) if box else prev
+        out.append(Shot(start_f, centre, box))
+        prev = centre
+    return out if any(s.layout == "stack" for s in out) else None
+
+
+def _stack_zoom(top: dict, bottom: dict, win_w: float, win_h: float) -> float:
+    """Zoom past cover scale so each window stops short of the other face (window ≤ 2·gap − face width), capped by
+    STACK_MAX_ZOOM and by room for the face itself (1.4× its width, 1.6× its height: hair and chin)."""
+    gap = abs(_cx(bottom) - _cx(top))
+    room = 2 * gap - max(top["w"], bottom["w"])
+    want = win_w / room if room > 1e-3 else STACK_MAX_ZOOM
+    cap = min(STACK_MAX_ZOOM, win_w / (1.4 * max(top["w"], bottom["w"])), win_h / (1.6 * max(top["h"], bottom["h"])))
+    return max(1.0, min(want, cap))
+
+
+def stack_geometry(shots: list[Shot], src_w: int, src_h: int, out_w: int, out_h: int) -> dict:
+    """The two crop windows of every stack shot: {"sw", "sh" (one scale for the whole clip: the filter's size is fixed),
+    "half" (top half's height, px), "crops": per shot ((x, y) top, (x, y) bottom) in the scaled source, or None}."""
+    half = out_h // 2 // 2 * 2
+    hb = out_h - half
+    s0 = max(out_w / src_w, max(half, hb) / src_h)
+    win_w, win_h = out_w / (src_w * s0), max(half, hb) / (src_h * s0)
+    z = min((_stack_zoom(*s.boxes, win_w, win_h) for s in shots if s.layout == "stack" and s.boxes), default=1.0)
+    sw, sh = max(out_w, round(src_w * s0 * z / 2) * 2), max(half, hb, round(src_h * s0 * z / 2) * 2)
+
+    def window(b: dict, h: int) -> tuple[int, int]:
+        x = min(max(round(_cx(b) * sw - out_w / 2), 0), sw - out_w)
+        y = min(max(round((b["y"] + b["h"] / 2) * sh - STACK_FACE_Y * h), 0), sh - h)
+        return x, y
+
+    crops = [(window(s.boxes[0], half), window(s.boxes[1], hb)) if s.layout == "stack" and s.boxes else None for s in shots]
+    return {"sw": sw, "sh": sh, "half": half, "zoom": round(z, 4), "crops": crops}
+
+
+def stack_box_out(b: dict, geo: dict, crop: tuple[tuple[int, int], tuple[int, int]], bottom: bool, out_w: int, out_h: int) -> dict:
+    """A source face box → normalised OUTPUT coordinates inside its half of the stacked frame."""
+    (x, y), off = crop[1 if bottom else 0], geo["half"] if bottom else 0
+    sw, sh = geo["sw"], geo["sh"]
+    return {"x": round((b["x"] * sw - x) / out_w, 4), "y": round((off + b["y"] * sh - y) / out_h, 4),
+            "w": round(b["w"] * sw / out_w, 4), "h": round(b["h"] * sh / out_h, 4)}
+
+
+def stack_point_out(px: float, py: float, geo: dict, crop, out_w: int, out_h: int) -> tuple[float, float] | None:
+    """A source point → normalised OUTPUT point in the half whose window shows it (top first); None when neither does."""
+    sw, sh, half = geo["sw"], geo["sh"], geo["half"]
+    for (x, y), off, h in ((crop[0], 0, half), (crop[1], half, out_h - half)):
+        u, v = px * sw - x, py * sh - y
+        if 0 <= u <= out_w and 0 <= v <= h:
+            return round(u / out_w, 4), round((off + v) / out_h, 4)
+    return None

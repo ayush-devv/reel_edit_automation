@@ -17,7 +17,8 @@ export type Graphic = { id: string; kind: string; start_f: number; end_f: number
   data?: unknown };
 export type Box = { x: number; y: number; w: number; h: number }; // normalised to the output frame
 // Per base clip: median face + burned-in text already in the footage (both to be kept clear).
-export type FaceSpan = { start_f: number; end_f: number; box: Box | null; text: Box[] };
+// Split screen (layout "stack"): `boxes` = both faces (top half, bottom half), `box` = the top one, captions on `seam_y`.
+export type FaceSpan = { start_f: number; end_f: number; box: Box | null; text: Box[]; layout?: string; boxes?: Box[]; seam_y?: number };
 
 export type OverlayProps = {
   fps: number;
@@ -32,6 +33,7 @@ export type OverlayProps = {
   faces: FaceSpan[];
   safe: { top: number; bottom: number; right: number; left: number }; // px
   layer?: string; // "front" (default): everything over the picture · "behind": only titles that go behind the person
+  caption_top?: number; // px; set by Graphics for a graphic on a split screen (never by the engine): graphics end above it
 };
 
 export const EMPTY: OverlayProps = {

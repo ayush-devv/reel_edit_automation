@@ -30,8 +30,9 @@ function faceAt(faces: FaceSpan[], f: number): Box | null {
   return faces.find((s) => f >= s.start_f && f < s.end_f)?.box ?? null;
 }
 
-/** Top of the caption band: graphics never reach into it. */
-const captionTop = (p: OverlayProps) => 0.58 * p.height;
+/** Top of the caption band: graphics never reach into it (on a split screen: above the seam captions, see Graphics). */
+const captionTop = (p: OverlayProps) => p.caption_top ?? 0.58 * p.height;
+const SEAM_CAPTION_CLEAR = 140; // px: on a split screen graphics end this far above the seam (qa.SEAM_CAPTION_CLEAR)
 
 /** Vertical placement that keeps a block of height `h` off the speaker's face (the face on screen when the
  *  graphic appears): above the face if there is room under the platform UI, else just below it, never into
@@ -391,7 +392,10 @@ export const Graphics: React.FC<{ graphics: Graphic[]; p: OverlayProps; layer: "
     <>
       {live.map((g) => {
         const C = KINDS[g.kind];
-        return C ? <C key={g.id} g={g} p={p} /> : null;
+        // split screen: the captions sit on the seam, so a graphic starting in a stack span stays above them
+        const span = p.faces.find((s) => g.start_f >= s.start_f && g.start_f < s.end_f);
+        const pg = span?.layout === "stack" ? { ...p, caption_top: (span.seam_y ?? 0.5) * p.height - SEAM_CAPTION_CLEAR } : p;
+        return C ? <C key={g.id} g={g} p={pg} /> : null;
       })}
     </>
   );

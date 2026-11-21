@@ -255,12 +255,13 @@ def _house_style_fp(ctx: StageContext) -> str | None:
 
 
 def _finish_valid(ctx: StageContext) -> bool:
-    from reel.validate import story_seconds, validate_style
+    from reel.validate import layout_face_issues, story_seconds, validate_style
 
     inp = _inputs(ctx)
     story = project.load_json_model(StoryPlan, ctx.ws.path("plan", "story.json"))
     fin = project.load_json_model(FinishPlan, ctx.ws.path("plan", "finish.json"))
     issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
+    issues += layout_face_issues(ctx.ws, fin, story, inp.words)
     if inp.style is not None:  # a cached plan must also meet locks added to the house style since it was made
         issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
     return not errors(issues)
@@ -530,7 +531,10 @@ RENDER = Stage(name="render", input_hash=_render_hash,
 
 
 def _overlay_hash(ctx: StageContext) -> str:
-    return hash_inputs({"timeline": part(_timeline(ctx), REMOTION_FIELDS), "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) else None,
+    # split screens move the face spans and the caption line: their clips join the hash (absent when nothing is stacked)
+    stacked = {c.id: c.layout for c in _timeline(ctx).video if c.layout}
+    return hash_inputs({**({"layouts": stacked} if stacked else {}),
+                        "timeline": part(_timeline(ctx), REMOTION_FIELDS), "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) else None,
                         "scenes": _fp(ctx, "perception/scenes.json"), "code": _code_fp("overlay", "framing", "render"), "faces": _fp(ctx, "perception/faces.json"),
                         "ocr": _fp(ctx, "perception/ocr.json"), "speakers": _fp(ctx, "perception/speakers.json"),
                         "renderer": overlay.renderer_fingerprint(), "v": VERSION})
