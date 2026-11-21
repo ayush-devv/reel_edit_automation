@@ -224,6 +224,30 @@ def snap_cut_edges(spans: list[tuple], words: WordTable, clips: dict[str, ClipIn
     return spans
 
 
+BROLL_SNAP_F = 6  # a full-frame b-roll edge this close to a picture cut lands on it (else the speaker flashes)
+
+
+def snap_broll_edges(spans: list[tuple[int, int]], full: list[int], cuts: list[int], frames_of: dict[int, int]) -> list[tuple[int, int]]:
+    """Level-1 auto-fix (docs/product/creative-fixes.md §c): a full-frame b-roll that ends ≤ BROLL_SNAP_F frames before
+    a base cut, or before the next full-frame b-roll, runs on to it; one that starts ≤ BROLL_SNAP_F frames after a base
+    cut starts on the cut. Otherwise those few frames show the speaker between the b-roll and the cut, which reads as a
+    flash (gold reel xmEnK: 4 frames, a Reviewer major). An edge moves only when the clip's own footage covers the
+    longer span. `spans` are (start, end) output frames per b-roll; `full` the indexes that replace the picture."""
+    out = list(spans)
+    for k in full:
+        s, e = out[k]
+        room = frames_of.get(k, 0)  # 0 = footage length unknown: no limit
+        cut_before = max((c for c in cuts if s - BROLL_SNAP_F <= c < s), default=None)
+        if cut_before is not None and (not room or e - cut_before <= room):
+            s = cut_before
+        others = [out[j][0] for j in full if j != k]
+        ahead = min((c for c in cuts + others if e < c <= e + BROLL_SNAP_F), default=None)
+        if ahead is not None and (not room or ahead - s <= room):
+            e = ahead
+        out[k] = (s, e)
+    return out
+
+
 # ------------------------------------------------------------------ J and L cuts (priorities-design §5)
 
 JL_MIN_F, JL_MAX_F = 4, 10
@@ -941,12 +965,15 @@ def compile_timeline(
 
     # ---- b-roll: `full` replaces the base picture (ffmpeg), `pip` is a card in the overlay (Remotion)
     pips = []
-    for b in finish.broll:
-        from reel.broll import best_src_in_us
+    from reel.broll import best_src_in_us
 
+    spans = [(word_out_frame(by[b.from_word], b.item), word_out_frame(by[b.to_word], b.item, end=True)) for b in finish.broll]
+    spans = [(s, max(s + 1, e)) for s, e in spans]
+    full = [k for k, b in enumerate(finish.broll) if b.mode != "pip"]
+    spans = snap_broll_edges(spans, full, [v.at_f for v in video if v.id.startswith("v_") and v.at_f > 0],
+                             {k: tb.us_to_frame(int(idx.broll[finish.broll[k].asset].get("duration_ms", 0)) * 1000, fps, mode="floor") for k in full})
+    for b, (start, end) in zip(finish.broll, spans):
         meta = idx.broll[b.asset]
-        start = word_out_frame(by[b.from_word], b.item)
-        end = max(start + 1, word_out_frame(by[b.to_word], b.item, end=True))
         src_in = best_src_in_us(meta, tb.frame_to_us(end - start, fps))
         if b.mode == "pip":
             pips.append(PipEvent(id=b.id, uri=meta.get("file", ""), start_f=start, end_f=end, src_in_us=src_in))

@@ -586,7 +586,8 @@ def number_checks(fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[t
     for n, g in enumerate(fin.graphics):
         if g.kind.value not in NUMBER_KINDS or g.item not in items:
             continue
-        shown = numbers.counter_text(g.text, g.value) if g.kind.value == "counter" else g.text
+        # a counter's number is the claim; any other card may number a list the reel shows ("1 · Enjoyment")
+        shown = numbers.counter_text(g.text, g.value) if g.kind.value == "counter" else numbers.strip_list_marker(g.text)
         checks.append((f"graphics[{n}].text", shown, said(g.item, g.from_word - NUMBER_WINDOW, g.to_word + NUMBER_WINDOW)))
     out = []
     for path, shown, spoken in checks:
