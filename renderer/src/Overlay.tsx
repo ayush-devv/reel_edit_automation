@@ -336,7 +336,8 @@ export const Overlay: React.FC<OverlayProps> = (p) => {
   const tokens = p.captions?.tokens ?? {};
   const graphics = p.graphics ?? [];
   const motion = p.motion ?? [];
-  const faces = [...new Set((p.captions?.pages ?? []).flatMap((pg) => pg.words.map((w) => w.face ?? "")).filter(Boolean))];
+  const faces = [...new Set([...(p.captions?.pages ?? []).flatMap((pg) => pg.words.map((w) => w.face ?? "")),
+    ...(motion.some((m) => m.kind === "path_trail") ? ["serif"] : [])].filter(Boolean))];  // path_trail sets its line in the serif
   const fontsReady = useFonts(tokens, faces);
   const behind = p.layer === "behind";
   const titles = p.titles.filter((t) => (t.layer === "behind") === behind);

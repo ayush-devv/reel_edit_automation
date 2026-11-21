@@ -10,7 +10,7 @@ AudioClips from the synthesised pack (reel.sfx_synth) in the house style's mood.
 from __future__ import annotations
 
 KINDS = ("kinetic_stack", "number_tiles", "keyword_swap", "icon_pop", "mark", "orbit_ring", "path_trail", "burst")
-DRAWN = {"kinetic_stack", "number_tiles", "keyword_swap"}
+DRAWN = set(KINDS)
 CAPTION_KINDS = {"keyword_swap"}  # lowered into caption word fields, not a MotionEvent
 HIDES_CAPTION = {"kinetic_stack"}  # kinds that show the line itself, so they may hide the captions under them
 # per kind; "" = the default. orbit_ring "face": the ring circles the speaker's face (band center; no centre word)
@@ -57,6 +57,13 @@ def band_rect(band: str, width: int, height: int, safe: dict | None = None) -> t
     y1 = height - safe["bottom"] if size is None else y0 + size * height
     x0, x1 = (0, width) if band == "behind_head" else (safe["left"], width - safe["right"])
     return float(x0), float(y0), float(x1), float(y1)
+
+
+def face_zone(width: int, height: int, safe: dict | None = None) -> tuple[float, float, float, float]:
+    """Where an orbit_ring around the speaker's face may paint: the upper and center bands and the head between them,
+    inside the side safe zones (the kit circles the face box inside it)."""
+    x0, y0, x1, _ = band_rect("upper", width, height, safe)
+    return x0, y0, x1, band_rect("center", width, height, safe)[3]
 
 
 def norm_box(rect: tuple[float, float, float, float], width: int, height: int) -> dict:
@@ -112,7 +119,7 @@ def icon_uri(icon: str, colour: str = "#FFFFFF") -> str | None:
     if not sep:
         return emoji.svg_uri(icon)
     if prefix in icons.SETS:
-        return icons.svg_uri(prefix, name, colour)
+        return icons.svg_uri(prefix, name, colour if icons._HEX.match(colour or "") else "#FFFFFF")
     if prefix == "noto":
         return emoji.named_uri(name)
     return None

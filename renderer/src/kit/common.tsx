@@ -1,7 +1,9 @@
 // Shared pieces of the motion kit (engine reel.motion). Timing comes from the MotionEvent; only animation lengths live here.
 import React from "react";
 import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { Box, Circle, Highlight, StrikeThrough, Underline } from "@remotion/rough-notation";
 import { MotionBox, MotionEvent, OverlayProps } from "../types";
+import { msFrames } from "./cues";
 
 export const INK = "#FFFFFF";
 export const FONT = "Inter";
@@ -60,6 +62,42 @@ export function luminance(hex: string): number {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 export const inkOn = (bg: string) => (luminance(bg) > 0.55 ? "#111111" : "#FFFFFF");
+
+/** A stable seed from an element id (rough strokes and drift look the same in every render, partial or full). */
+export function seedOf(id: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < id.length; i++) h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  return (h >>> 0) % 100000;
+}
+
+/** A rough-notation stroke (reel.motion.MARKS) around `children`, drawn on over KIT.timing_ms.mark_draw from `at`.
+ *  Paddings stay small: the stroke must stay inside the element's band (the QA box). A circle reaches about a third of the
+ *  word's width past each side (ROOMY: callers leave that room). */
+export const ROOMY = new Set(["circle", "box"]);
+export const Notation: React.FC<{ kind: string; at: number; color: string; seed: number; size: number; children: React.ReactNode }> = (
+  { kind, at, color, seed, size, children }) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const progress = interpolate(frame, [at, at + msFrames("mark_draw", fps)], [0, 1], { ...clamp, easing: easeOut });
+  const stroke = Math.max(4, Math.round(size * 0.07));
+  const pad = Math.round(size * 0.12);
+  const common = { progress, seed, color, style: { display: "inline-block" } };
+  if (kind === "highlight") {
+    return <Highlight {...common} color={hexA(color, 0.85)} padding={{ left: pad, right: pad, top: 0, bottom: 0 }} iterations={1}>
+      <span style={{ color: progress > 0.6 ? inkOn(color) : undefined }}>{children}</span></Highlight>;
+  }
+  if (kind === "strike") return <StrikeThrough {...common} strokeWidth={stroke} iterations={2}>{children}</StrikeThrough>;
+  if (kind === "underline") return <Underline {...common} strokeWidth={stroke} iterations={2} padding={{ top: Math.round(size * 0.02) }}>{children}</Underline>;
+  if (kind === "circle") return <Circle {...common} strokeWidth={stroke} iterations={1} padding={{ left: pad / 2, right: pad / 2, top: pad / 2, bottom: pad / 2 }}>{children}</Circle>;
+  if (kind === "box") return <Box {...common} strokeWidth={stroke} iterations={1} padding={{ left: pad, right: pad, top: pad, bottom: pad }}>{children}</Box>;
+  return <>{children}</>;
+};
+
+export function hexA(hex: string, a: number): string {
+  const h = hex.replace("#", "");
+  const [r, g, b] = [0, 2, 4].map((i) => parseInt(h.slice(i, i + 2), 16));
+  return `rgba(${r},${g},${b},${a})`;
+}
 
 /** A word that drops in with weight (BeatMotion's Slam): scale overshoot + rise, no blur. Rises at most `rise` px. */
 export const Slam: React.FC<{ at: number; children: React.ReactNode; color?: string; size: number; rise?: number; style?: React.CSSProperties }> = (

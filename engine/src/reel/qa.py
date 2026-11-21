@@ -184,8 +184,9 @@ def page_frames(tl: Timeline) -> list[int]:
 
 def shown_text(pages: list[tuple[int, int, int]], tl: Timeline) -> list[tuple[int, int, int]]:
     """(start_f, end_f, characters) of everything there is to read: caption pages outside the motion track's caption-hide
-    windows (a page partly hidden keeps its visible part, its characters in proportion), plus the motion text that shows
-    the line instead (kinetic_stack words, number_tiles labels from each tile's reveal to its dock)."""
+    windows (a page partly hidden keeps its visible part, its characters in proportion), plus the motion text on screen
+    (kinetic_stack words, icon labels, marks', trails' and centre words; number_tiles labels from each tile's reveal to its
+    dock)."""
     hidden = tl.captions.hidden if tl.captions else []
     if not hidden and not tl.motion:
         return pages
@@ -201,7 +202,7 @@ def shown_text(pages: list[tuple[int, int, int]], tl: Timeline) -> list[tuple[in
             parts.append((cur, e))
         out += [(a, b, c * (b - a) / (e - s)) for a, b in parts]
     for m in tl.motion:
-        if m.kind == "kinetic_stack" and m.text and m.end_f > m.start_f:
+        if m.kind != "number_tiles" and m.text and m.end_f > m.start_f:  # a stack's words, a label, a mark's or a trail's text
             out.append((m.start_f, m.end_f, len(m.text)))
         if m.kind == "number_tiles":
             for label, r, d in zip(m.items, m.reveal_f, m.dock_f):

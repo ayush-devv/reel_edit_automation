@@ -36,6 +36,7 @@ from reel.schemas.timeline import (
     MotionBox,
     MotionEvent,
     Provenance,
+    StackMark,
     Timeline,
     TitleEvent,
     TransitionEvent,
@@ -766,9 +767,14 @@ def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], wor
     sec = lambda us: tb.us_to_frame(us, fps, mode="ceil")  # noqa: E731
     events: list[MotionEvent] = []
     hidden: list[list[int]] = []
+    on_stack: list[tuple] = []  # marks drawn on a kinetic_stack's word: lowered into that stack's event below
     for m in finish.motion:
         k = m.kind.value
         if k in mo.CAPTION_KINDS:
+            continue
+        target = mark_target(m, finish.motion, story)
+        if target is not None:
+            on_stack.append((m, *target))
             continue
         ids = group_items(story, m.item, m.to_item) or [m.item]
 
@@ -782,9 +788,13 @@ def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], wor
         dock: list[int] = []
         band = mo.band_rect(m.band.value, width, height)
         boxes = [(start, end, band)]
-        if k == "kinetic_stack" and not reveal:
-            step = max(1, tb.us_to_frame(mo.STACK_STAGGER_US, fps))
+        if k in mo.REVEALS and not reveal:  # text built word by word: an even build from from_word
+            step = max(1, tb.us_to_frame(mo.REVEALS[k], fps))
             reveal = [start + n * step for n in range(len(mo.stack_words(m.text)))]
+        if k == "path_trail" and reveal:  # the dot runs on past the last word, then the line reads a beat
+            end = max(end, reveal[-1] + sec(mo.TIMING_MS["trail_tail"] * 1000) + sec(mo.MIN_US["kinetic_stack"]))
+        if k == "orbit_ring" and m.style == "face":
+            boxes = [(start, end, mo.face_zone(width, height))]
         if k == "number_tiles" and reveal:
             hold, fly = sec(mo.TILE_HOLD_US), sec(mo.DOCK_US)
             for n, r in enumerate(reveal):
@@ -802,7 +812,41 @@ def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], wor
                                   color=mo.color_of(m.color_role, accent, base_color), accent=accent, count=m.count, boxes=boxes))
         if m.hide_caption:
             hidden.append([start, end])
-    return events, merge_windows(hidden)
+    stacks = {ev.id: ev for ev in events}
+    for m, stack, word in on_stack:
+        ev = stacks.get(stack.id)
+        ids = group_items(story, m.item, m.to_item) or [m.item]
+        it = next((i for i in ids if items[i].word_start <= m.from_word <= items[i].word_end), ids[0])
+        at = word_out_frame(by[m.from_word], it)
+        if ev is None or at >= ev.end_f:
+            continue
+        mark = StackMark(id=m.id, word=word, at_f=at, mark=m.mark, color=mo.color_of(m.color_role, accent, base_color))
+        stacks[stack.id] = ev.model_copy(update={"marks": [*ev.marks, mark]})
+    return [stacks[ev.id] for ev in events], merge_windows(hidden)
+
+
+def span_words(story: StoryPlan, m) -> list[int]:
+    """The words a motion element spans, in output order (a group: across its items); [] when its anchors don't fit."""
+    items = {it.id: it for it in story.items}
+    seq = [i for iid in group_items(story, m.item, m.to_item) for i in range(items[iid].word_start, items[iid].word_end + 1)]
+    if m.from_word not in seq or m.to_word not in seq or seq.index(m.from_word) > seq.index(m.to_word):
+        return []
+    return seq[seq.index(m.from_word):seq.index(m.to_word) + 1]
+
+
+def mark_target(m, motion: list, story: StoryPlan) -> tuple[object, int] | None:
+    """(the kinetic_stack, word index) a `mark` draws on: its `text` is one word of a stack in the same band, said while
+    the stack builds (from_word inside the stack's span). Else None: the mark draws its own text in its band."""
+    words = mo.stack_words(m.text)
+    if m.kind.value != "mark" or len(words) != 1:
+        return None
+    key = _bare(words[0])
+    for s in motion:
+        if s.kind.value == "kinetic_stack" and s.band == m.band and m.from_word in span_words(story, s):
+            shown = [_bare(w) for w in mo.stack_words(s.text)]
+            if key in shown:
+                return s, shown.index(key)
+    return None
 
 
 def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, editor_f: list[int], fps: Fraction,

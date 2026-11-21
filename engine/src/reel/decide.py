@@ -209,7 +209,20 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "its word and docks into a tracker at the top that fills through the list until to_word; one list at a time;",
              "  - `keyword_swap` (from_word = to_word = one caption word; `face` script | serif | condensed | display; `color_role` problem | answer | neutral) "
              "— the line's key word changes typeface; 1–4 per reel.",
-             "  One element per band at a time, nothing in the top band during the hook title or a top-band graphic; other motion kinds are not available yet.",
+             "  - `icon_pop` (`icon` = an iconify id lucide:<name> | ph:<name> | noto:<name>, or one emoji; `text` = optional label of ≤ 3 words) — "
+             "the icon pops on from_word, when its noun is spoken; at most one per line, never a decoration without a noun;",
+             "  - `mark` (`mark` highlight | strike | underline | circle | box; `text` = the word(s) marked; `color_role` problem for a strike) — a hand-drawn "
+             "stroke as from_word is said: with one word of a kinetic_stack in the same band during its span it draws on that stack word, else it shows "
+             "its own 1–4 words in its band; for jokes, contrasts and the answer, 1–3 per reel;",
+             "  - `orbit_ring` (`text` = 1–2 centre words, `items` = 0–6 icon ids orbiting (else `count` dots, 0 = 3); style \"face\": around the speaker's "
+             "face instead, band center, text \"\") — when a line names several things that belong together; a designed accent;",
+             "  - `path_trail` (`text` = 1–4 words, `reveal_words` [] or one per word) — a glowing dot runs along a curve and the words fade up behind it: "
+             "a line that moves from one state to another (boring → exciting); a designed accent;",
+             "  - `burst` (`count` 3–24; `icon` = emoji or icon id, \"\" = stars; `text` = optional 1–2 centre words) — particles fly out and lock into a ring "
+             "on a win, a result or the payoff; a designed accent.",
+             "  Limits: one element per band at a time; nothing in the top band during the hook title or a top-band graphic; at most one designed accent "
+             "(ring, trail or burst) per 10 s; at most 12 elements per reel, with plain beats between them. Sound comes with the motion: the engine adds a "
+             "cue for each move from the style's sound palette (a note per tile, rising; a scratch per mark; a whoosh per dock), so don't add SFX for them.",
              "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", ""]
     if inp.brand:
         lines += ["# Brand kit (overrides your token choices)", "", json.dumps(inp.brand.model_dump(exclude_none=True), indent=1, ensure_ascii=False), ""]
