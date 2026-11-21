@@ -452,6 +452,19 @@ def test_a_new_edit_needs_a_language(env):
     assert argv[argv.index("--language") + 1] == "hi"
 
 
+def test_a_new_edit_writes_the_extra_inputs_into_the_brief(env):
+    c = env["c"]
+    clip = [("files[]", ("a.mp4", b"\0" * 10, "video/mp4"))]
+    inputs = {"product_screens": ["/Users/me/screens", "https://x.test/demo.mp4"], "camera_angles": ["/v/A", "/v/B"], "camera_originals": True, "notes": None}
+    r = c.post("/api/projects", data={"name": "Tut", "brief": json.dumps({"language": "en", "inputs": inputs})}, files=clip)
+    assert r.status_code == 201, r.text
+    assert json.loads((env["root"] / r.json()["id"] / "brief.json").read_text())["inputs"] == inputs
+    r = c.post("/api/projects", data={"name": "Old", "brief": json.dumps({"language": "en"})}, files=clip)  # older web app: no block
+    assert json.loads((env["root"] / r.json()["id"] / "brief.json").read_text())["inputs"]["camera_angles"] == []
+    bad = c.post("/api/projects", data={"name": "x", "brief": json.dumps({"language": "en", "inputs": {"angles": []}})}, files=clip)
+    assert bad.status_code == 400 and "brief" in bad.json()["error"]
+
+
 def test_retry_without_a_language_is_refused(env):
     ws = make_project(env["root"], "old")
     opts = json.loads((ws / "run_options.json").read_text())
