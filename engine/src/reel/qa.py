@@ -279,13 +279,22 @@ def proof_words(proof: list[dict], confirmed: dict) -> GateResult:
 
 
 def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
-    """Median face box per clip, grown by the clip's largest punch-in around the face centre."""
+    """Median face box per clip, grown by the clip's largest punch-in around the face centre. A split screen (never
+    zoomed) checks both faces, each against its own half: the seam cutting a face is the failure there."""
     fps = tb.parse_rate(tl.fps)
     bad = []
     clips = [c for c in tl.video if c.id.startswith("v_")]
     for span in faces_props:
         box = span.get("box")
         c = next((c for c in clips if c.at_f <= span["start_f"] < c.at_f + c.dur_f), None)
+        if span.get("layout") == "stack" and span.get("boxes"):
+            seam = span.get("seam_y", 0.5)
+            for b, (lo, hi) in zip(span["boxes"], ((0.0, seam), (seam, 1.0))):
+                tol_x, tol_y = 0.05 * b["w"], 0.05 * b["h"]
+                if b["x"] < -tol_x or b["x"] + b["w"] > 1 + tol_x or b["y"] < lo - tol_y or b["y"] + b["h"] > hi + tol_y:
+                    bad.append(tc(span["start_f"], fps))
+                    break
+            continue
         if not box or c is None:
             continue
         s = max([k.v for k in c.scale] + [1.0])
@@ -295,7 +304,7 @@ def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
         if min(x0, y0) < -0.05 * box["w"] or max(x1, y1) > 1 + 0.05 * box["w"]:
             bad.append(tc(span["start_f"], fps))
     return GateResult("face_cut", not bad, detail=f"{len(bad)} clip(s) crop the face", at=bad, fixable=True,
-                      fix_hint="Reduce the punch-in scale on these clips.")
+                      fix_hint="Reduce the punch-in scale on these clips (a split screen: remove that item's stack layout).")
 
 
 # ------------------------------------------------------------------ gates on pixels
@@ -526,13 +535,13 @@ def caption_pixels_from(tl: Timeline, ov: dict, bg: dict, faces_props: list[dict
             low.append(tc(f, fps))
         # caption over face
         span = next((s for s in faces_props if s["start_f"] <= f < s["end_f"]), None)
-        fb = (span or {}).get("box")
-        if fb:
+        for fb in (span or {}).get("boxes") or ([span["box"]] if span and span.get("box") else []):  # split screen: both faces
             fy0, fy1 = int(fb["y"] * h), int((fb["y"] + fb["h"]) * h)
             fx0, fx1 = int(fb["x"] * w), int((fb["x"] + fb["w"]) * w)
             face_a = a[max(0, fy0):fy1, max(0, fx0):fx1]
             if face_a.size and float((face_a > thr).mean()) > FACE_OVERLAP_MAX:
                 over_face.append(tc(f, fps))
+                break
         # safe zone (px on the 1080x1920 grid, scaled to the sample)
         k = w / tl.width
         if (y0 < safe["top"] * k or y1 > h - safe["bottom"] * k or x0 < safe["left"] * k or x1 > w - safe["right"] * k):

@@ -46,14 +46,15 @@ OCR_NEAR_US = 1_500_000  # OCR samples this close to a shot's source range descr
 
 
 def text_zones(ocr: dict | None, asset: str, src_w: int, src_h: int, out_w: int, out_h: int, faces: dict | None,
-               min_presence: float = 0.3, t_range_us: tuple[int, int] | None = None, shot=None) -> list[dict]:
+               min_presence: float = 0.3, t_range_us: tuple[int, int] | None = None, shot=None, stack=None) -> list[dict]:
     """Burned-in text already in the footage (titles, logos, lower thirds), in normalised OUTPUT
     coordinates, so our titles and captions never sit on top of it. Only text that persists
     (≥ 30 % of OCR samples) and has ≥ 3 letters counts; timecodes and numbers are ignored.
     `t_range_us`: only the samples around this source range count (a shot's own moment: text that shows up elsewhere
     in a long recording — an intro card, a moving logo — is not on screen here; gold reel Huberman happiness: zones
     merged across the episode covered the top 19 % and pushed the hook title onto the guest's eyes). `shot`: map
-    through that shot's framing (crop centre, or the whole frame fitted to the width) instead of the clip's median."""
+    through that shot's framing (crop centre, or the whole frame fitted to the width) instead of the clip's median.
+    `stack` = (geometry, crop) of a split-screen shot (overlay.stack_geo): text is mapped through both halves' windows."""
     every = ((ocr or {}).get(asset) or {}).get("items", [])
     if t_range_us is not None:
         lo, hi = t_range_us[0] - OCR_NEAR_US, t_range_us[1] + OCR_NEAR_US
@@ -68,19 +69,24 @@ def text_zones(ocr: dict | None, asset: str, src_w: int, src_h: int, out_w: int,
         else:
             g["box"] = [min(g["box"][0], it["box"][0]), min(g["box"][1], it["box"][1]), max(g["box"][2], it["box"][2]), max(g["box"][3], it["box"][3])]
             g["t"].add(it["t_us"])
-    if shot is not None and shot.layout == "fill":  # whole frame fitted to the width, centred vertically
-        sw, sh, x, y = out_w, src_h * out_w / src_w, 0.0, -(out_h - src_h * out_w / src_w) / 2
+    if stack is not None:  # split screen: each half is its own window into the source, (scaled source offset, band in px)
+        geo, crop = stack
+        half = geo["half"]
+        windows = [(geo["sw"], geo["sh"], crop[0][0], crop[0][1], 0, half), (geo["sw"], geo["sh"], crop[1][0], crop[1][1] - half, half, out_h)]
+    elif shot is not None and shot.layout == "fill":  # whole frame fitted to the width, centred vertically
+        windows = [(out_w, src_h * out_w / src_w, 0.0, -(out_h - src_h * out_w / src_w) / 2, 0, out_h)]
     else:
-        sw, sh, x, y = render.cover_crop(src_w, src_h, out_w, out_h, shot.centre if shot is not None else render._face_centre(faces, asset))
+        windows = [(*render.cover_crop(src_w, src_h, out_w, out_h, shot.centre if shot is not None else render._face_centre(faces, asset)), 0, out_h)]
     out = []
     for g in groups:
         if len(g["t"]) / samples < min_presence:
             continue
         x0, y0, x1, y1 = g["box"]
-        bx0, by0 = max(0.0, (x0 * sw - x) / out_w), max(0.0, (y0 * sh - y) / out_h)
-        bx1, by1 = min(1.0, (x1 * sw - x) / out_w), min(1.0, (y1 * sh - y) / out_h)
-        if bx1 > bx0 and by1 > by0:
-            out.append({"x": round(bx0, 4), "y": round(by0, 4), "w": round(bx1 - bx0, 4), "h": round(by1 - by0, 4)})
+        for sw, sh, x, y, band0, band1 in windows:
+            bx0, by0 = max(0.0, (x0 * sw - x) / out_w), max(band0 / out_h, (y0 * sh - y) / out_h)
+            bx1, by1 = min(1.0, (x1 * sw - x) / out_w), min(band1 / out_h, (y1 * sh - y) / out_h)
+            if bx1 > bx0 and by1 > by0:
+                out.append({"x": round(bx0, 4), "y": round(by0, 4), "w": round(bx1 - bx0, 4), "h": round(by1 - by0, 4)})
     return out
 
 
@@ -88,6 +94,7 @@ TITLE_SIZES = (70, 62, 54, 48)  # px; the hook card shrinks before it is allowed
 TITLE_CHAR_EM = 0.54  # renderer CHAR_EM(false)
 EYE_BAND = (0.20, 0.65)  # share of a face box, from its top, that a title must never cover (eyes, glasses, nose)
 CAPTION_TOP = 0.56  # a title below the faces must end above the caption line (centred at ~0.64 of the height)
+SEAM_CAPTION_CLEAR = 140  # px: on a split screen the caption block is centred on the seam; a title ends this far above it
 
 
 def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: dict = SAFE) -> dict:
@@ -102,9 +109,13 @@ def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: 
         return lines * size * 1.12 + 36
 
     live = [s for s in spans if s["start_f"] < title["end_f"] and s["end_f"] > title["start_f"]]
-    eyes = [((b["y"] + EYE_BAND[0] * b["h"]) * height, (b["y"] + EYE_BAND[1] * b["h"]) * height) for s in live if (b := s.get("box"))]
-    chins = [(b["y"] + b["h"]) * height for s in live if (b := s.get("box"))]
+    eyes = [((b["y"] + EYE_BAND[0] * b["h"]) * height, (b["y"] + EYE_BAND[1] * b["h"]) * height) for s in live for b in span_boxes(s)]
+    chins = [(b["y"] + b["h"]) * height for s in live for b in span_boxes(s)]
     text = [(b["y"] * height, (b["y"] + b["h"]) * height) for s in live for b in s.get("text", [])]
+    seams = [s["seam_y"] * height for s in live if s.get("layout") == "stack"]
+    # split screen: captions sit on the seam, so the card ends above them; it may sit between the top face and the seam
+    limit = min([CAPTION_TOP * height] + [y - SEAM_CAPTION_CLEAR for y in seams])
+    between = sorted((b["y"] + b["h"]) * height + 24 for s in live if s.get("layout") == "stack" for b in span_boxes(s)[:1])
 
     def clear(top: float, h: float) -> bool:
         return top >= safe["top"] and not any(top < z1 and z0 < top + h for z0, z1 in eyes + text)
@@ -115,8 +126,9 @@ def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: 
         tops = [default] + ([min(z0 for z0, _ in eyes) - h - 16] if eyes else []) + sorted(z1 + 24 for _, z1 in text)
         if chins:
             tops.append(max(chins) + 24)
+        tops += between
         for top in tops:
-            if clear(top, h) and top + h <= CAPTION_TOP * height:
+            if clear(top, h) and top + h <= limit:
                 return {"top": round(top), "size": size, "face_overlap": False}
     return {"top": default, "size": TITLE_SIZES[-1], "face_overlap": bool(eyes)}
 
@@ -132,13 +144,20 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             sizes[c.asset] = render.source_size(root / tl.assets[c.asset].uri)
         sw_, sh_ = sizes[c.asset]
         shots = render.clip_shots(c, fps, faces, scenes, (sw_, sh_), (tl.width, tl.height), speakers)
+        geo = stack_geo(shots, sw_, sh_, tl.width, tl.height)
         for k, shot in enumerate(shots):
             start = c.at_f + shot.start_f
             end = c.at_f + (shots[k + 1].start_f if k + 1 < len(shots) else c.dur_f)
             src0 = c.src_in_us + int(tb.frame_to_us(start - c.at_f, fps) * c.speed)
             zones = text_zones(ocr, c.asset, sw_, sh_, tl.width, tl.height, faces,
-                               t_range_us=(src0, c.src_in_us + int(tb.frame_to_us(end - c.at_f, fps) * c.speed)), shot=shot)
+                               t_range_us=(src0, c.src_in_us + int(tb.frame_to_us(end - c.at_f, fps) * c.speed)), shot=shot,
+                               stack=(geo, geo["crops"][k]) if geo and geo["crops"][k] else None)
             box = None
+            if geo and geo["crops"][k]:  # split screen: both faces, each in its own half; captions sit on the seam
+                if end > start:
+                    spans.append(stack_span(start, end, shot, geo, geo["crops"][k], zones, tl.width, tl.height))
+                    shot_spans.append((start, end, shot, sw_, sh_, (geo, geo["crops"][k])))
+                continue
             if shot.box and shot.layout == "fill":  # whole frame fitted to the width, centred vertically
                 b, s = shot.box, tl.width / sw_
                 top = (tl.height - sh_ * s) / 2
@@ -160,7 +179,14 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             g["uri"] = emoji.svg_uri(g["emoji"]) or ""
         if g["kind"] == "callout" and g["position"] == "point" and g["x"] >= 0:
             hit = next((sp for sp in shot_spans if sp[0] <= g["start_f"] < sp[1]), None)
-            if hit:
+            if hit and len(hit) > 5:  # split screen: the half whose window shows the point (else the top face's centre)
+                from reel import framing
+
+                (geo_, crop_), b0 = hit[5], hit[2].boxes[0]
+                g["x"], g["y"] = (framing.stack_point_out(g["x"], g["y"], geo_, crop_, tl.width, tl.height)
+                                   or framing.stack_point_out(b0["x"] + b0["w"] / 2, b0["y"] + b0["h"] / 2, geo_, crop_, tl.width, tl.height)
+                                   or (0.5, 0.25))
+            elif hit:
                 g["x"], g["y"] = source_point_to_output(hit[2], hit[3], hit[4], tl.width, tl.height, g["x"], g["y"], g["start_f"] - hit[0])
     from reel import assets as assets_mod
     from reel import lottie
@@ -176,6 +202,28 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             t.update(title_layout(t, spans, tl.width, tl.height))
     return {"fps": float(fps), "width": tl.width, "height": tl.height, "duration_f": tl.duration_f,
             "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE}
+
+
+def stack_geo(shots: list, src_w: int, src_h: int, out_w: int, out_h: int) -> dict | None:
+    """The split-screen windows of a clip's shots (reel.framing.stack_geometry), or None when none is stacked."""
+    from reel import framing
+
+    return framing.stack_geometry(shots, src_w, src_h, out_w, out_h) if any(s.layout == "stack" for s in shots) else None
+
+
+def stack_span(start: int, end: int, shot, geo: dict, crop, zones: list[dict], out_w: int, out_h: int) -> dict:
+    """A split-screen face span: `boxes` = both faces in OUTPUT coordinates (top half, bottom half), `box` = the top one
+    (readers that place one thing beside a face), `seam_y` = the seam's height share (captions sit on it)."""
+    from reel import framing
+
+    top, bottom = (framing.stack_box_out(b, geo, crop, k == 1, out_w, out_h) for k, b in enumerate(shot.boxes))
+    return {"start_f": start, "end_f": end, "box": top, "text": zones, "layout": "stack", "boxes": [top, bottom],
+            "seam_y": round(geo["half"] / out_h, 4)}
+
+
+def span_boxes(span: dict) -> list[dict]:
+    """Every face box of a span: both halves of a split screen, else its one box (or none)."""
+    return list(span.get("boxes") or ([span["box"]] if span.get("box") else []))
 
 
 def source_point_to_output(shot, src_w: int, src_h: int, out_w: int, out_h: int, x: float, y: float, rel_f: int = 0) -> tuple[float, float]:

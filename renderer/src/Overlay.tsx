@@ -106,11 +106,14 @@ const Captions: React.FC<{ track: CaptionTrack; p: OverlayProps }> = ({ track, p
   const boxed = truthy(t.box);
   const blockH = size * 1.15 * lines + (boxed ? 28 : 0) + 16;
   // one caption line for the whole reel, below the speakers' chins (robust: 75th percentile, so one odd detection can't move it)
-  const chins = p.faces.filter((f) => f.box).map((f) => (f.box!.y + f.box!.h) * p.height).sort((a, b) => a - b);
+  // (split-screen spans don't count: their bottom face sits low by design, and their captions sit on the seam instead)
+  const chins = p.faces.filter((f) => f.box && f.layout !== "stack").map((f) => (f.box!.y + f.box!.h) * p.height).sort((a, b) => a - b);
   const chin = chins.length ? chins[Math.min(chins.length - 1, Math.floor(chins.length * 0.75))] : 0;
   // pro reference (official DOAC Short of the same footage): ONE fixed line at ~66 % for the whole reel,
   // never moved per shot; pushed lower only for low chins, and never below 70 % (platform UI zone)
-  const lineCentre = Math.min(Math.max(zoneCentreY(t.zone, null, p.height, p.safe.bottom), chin + blockH / 2 + 30), 0.70 * p.height);
+  const fixedLine = Math.min(Math.max(zoneCentreY(t.zone, null, p.height, p.safe.bottom), chin + blockH / 2 + 30), 0.70 * p.height);
+  // split screen: the caption sits on the seam between the two faces, for the frames of that span only
+  const lineCentre = span?.layout === "stack" ? (span.seam_y ?? 0.5) * p.height : fixedLine;
   const y0 = Math.min(lineCentre, p.height - p.safe.bottom - blockH / 2) - blockH / 2;
   const textW = Math.min(p.width - p.safe.left - p.safe.right, chars * size * CHAR_EM(upperHeavy) + size * 0.6);
   const top = clearOf(y0, blockH, span?.text ?? [], p.height, +1, 0.45 * p.height, p.height - p.safe.bottom,
