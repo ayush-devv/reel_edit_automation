@@ -261,7 +261,10 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
         uid(f"{path}.id", t.id)
         if need_item(f"{path}.after_item", t.after_item) and t.after_item == order[-1]:
             issues.append(Issue("transition_after_last", f"{path}.after_item", "There is no cut after the last item.", "Attach it to an earlier item."))
-        _range_check(issues, f"{path}.frames", t.frames, 2, 15, "Transition length")
+        from reel.fx import designed
+
+        if not designed(t):  # designed transitions have their own ranges (validate_fx)
+            _range_check(issues, f"{path}.frames", t.frames, 2, 15, "Transition length")
 
     cap = fin.captions
     fam = idx.caption_families.get(cap.family)

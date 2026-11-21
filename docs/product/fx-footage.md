@@ -207,8 +207,63 @@ every run; a plan without a style that uses them still passes the engine caps (h
 
 ## 7. Sources and choices
 
-(Filled in after the survey and the matte spike: what each open source offers, its licence verified at the source,
-what we took, and why.)
+The licences below were checked at the source on 2026-11-21 (the LICENSE file, the model card, or the npm metadata).
+Rule: permissive code or weights may be used, each with a licence-registry row. GPL/AGPL, non-commercial or
+research-only work is studied, never copied, bundled or downloaded.
+
+### 7.1 Matting (speaker cut-out): measured on gold frames
+
+Three hard cases, from `projects/*/render/base.mov`:
+- Huberman: a bald head and a black shirt on a black set, with a mic and a mug;
+- DOAC: a hand over the mouth, a beard, a tight crop;
+- C0Ry: a side light, hair, black clothes.
+
+Times are on this Mac's CPU while the paid trial was rendering, so they are pessimistic. The side-by-side sheets
+behind these judgements are in the demo page.
+
+| Candidate | Code licence | Weights licence | Edge quality on these frames | Time / 1080×1920 frame | Verdict |
+|---|---|---|---|---|---|
+| MediaPipe selfie segmenter (already used for the hook title behind the speaker) | Apache-2.0 | Apache-2.0 (model card) | A 256-px mask. It leaves a 20–60 px blob of the black set around the head and shoulders, and a guided filter can't recover that. | 0.13–0.3 s | **Rejected** for cut-outs. Kept for the legacy hook title, so those don't change. |
+| MediaPipe multiclass (hair class) | Apache-2.0 | Apache-2.0 | Same 256-px input. | similar | Not tried: same resolution limit. |
+| **MODNet** (ZHKKKe), ONNX by Xenova | Apache-2.0 | **Apache-2.0**: one licence covers "code, models, and demos" | Clean head and shoulder edges, the glasses arms kept, wispy hair kept. On a black set a faint 1–2 px dark rim remains, which the edge decontamination removes. Keeps the mic and the mug as foreground. | **0.12–0.25 s** at its 512-px working size | **Chosen** |
+| BiRefNet-lite (ZhengPeng7), ONNX by rembg | MIT | MIT | As clean as MODNet, slightly tighter on hair. Drops the mic stand and part of the mug. | **19–49 s** on CPU. CoreML fails: the ONNX's deformable convolutions have no `pad` param in MLProgram, and the NeuralNetwork format never finished compiling. | Rejected: too slow. Keyframes every 0.5 s carried by optical flow (DIS) worked, at 134 s for a 2.3 s window (a spike only, not committed). |
+| SAM 2 (Meta) | Apache-2.0 | Apache-2.0 | Hard masks, not alpha mattes; needs a prompt. Good at carrying a mask through video. | not run | Not used: no alpha edge for hair. |
+| Robust Video Matting | **GPL-3.0** | GPL-3.0 | The real video matting model of the group (recurrent, so it is stable over time). | n/a | **Study only.** Its idea, temporal state, is replaced by our motion-adaptive EMA. No code or weights downloaded. |
+| MatAnyone / MatAnyone2 | **NTU S-Lab, non-commercial** | same | The best temporal quality published. | n/a | **Excluded** (client work is commercial). |
+| BEN2 Base, PP-HumanSeg, BackgroundMattingV2 | MIT / Apache-2.0 / MIT | as code | Not run. BackgroundMattingV2 needs a clean background plate, which our footage lacks. | n/a | Possible later alternatives to MODNet. |
+| @remotion/video-matting | MIT | Uses MODNet (Apache-2.0) or BEN2 (MIT) | Browser/WebGPU only. | n/a | Confirms MODNet as the practical choice; we run the same model in Python, inside the base render. |
+
+What we built around the model, so the edge holds up on real footage:
+- a guided filter with the full-size frame as the guide (the technique is from He et al.; we use OpenCV's
+  implementation, which is Apache-2.0);
+- a motion-adaptive temporal EMA: temporal state, as RVM has, without its code;
+- a choke ramp and a sub-pixel feather;
+- **edge colour decontamination**: the person's own colour is spread into the soft edge, so the old background never
+  shows as a rim;
+- a soft contact shadow and a light wrap (standard compositing practice, as in Natron and Blender's compositor).
+
+### 7.2 Transitions and light leaks
+
+| Source | Licence | What it offers | What we took |
+|---|---|---|---|
+| gl-transitions | MIT, two files BSD. CrossZoom, Directional, DirectionalWarp, GlitchDisplace, LuminanceMelt and ColorPhase are all MIT. | GLSL transitions over **two overlapped clips**. CrossZoom is a radial zoom blur between A and B; FilmBurn, LightRays and Overexposure are light-leak looks. | **Ideas, no code.** Every GLSL transition needs both clips overlapped, which means clip handles: that changes the cut and the audio sync. Ours never overlap clips. We kept the look of CrossZoom (taps along the radius) and of FilmBurn/Overexposure (a warm wash that blows out to near white). |
+| ffmpeg `xfade` (in our GPL-3 ffmpeg build, which we run but don't ship) | LGPL source | 58 built-in transitions, including zoomin, fadewhite, hblur and radial, plus `transition=custom` expressions. | Not used. xfade also overlaps the two inputs (handles), and custom expressions run per pixel, which is slow. |
+| @remotion/transitions, @remotion/effects `lightLeak()` | Remotion licence (free for teams of ≤ 3) | zoomBlur, crossZoom, filmBurn; a GPU light leak. | Not used. They draw in the transparent overlay, and the spike showed lightLeak renders **opaque** there (finding #3). |
+| Kdenlive/MLT, Shotcut, frei0r, G'MIC, Olive, Natron, Blender VSE | GPL / LGPL / CeCILL | MLT's only light leak is G'MIC `Lightleaks`; frei0r `glow` = blur + screen blend back over the frame; no lens flare. | **Ideas only.** The glow recipe (defocus, then screen the bright texture back) is the core of our leak. |
+
+So the transitions are built in ffmpeg from plain filters, at a known cost, with no new dependency:
+- **light leak:** radial gradients at ¼ size whose centre sweeps bottom-left → top-right across the window, blurred and
+  screen-blended at the weight; the picture defocuses by the same weight and blooms toward white at the peak. Warm
+  palette by default, or a tint from `color`. Compare fardinpathan 5.0–5.6 s in the demo page.
+- **zoom blur:** a 6-tap radial blur (the mean of copies scaled 1 + j·0.045·w) plus a punch-in. **Radial colour
+  fringes:** R scaled up more than G, B least, so the fringes grow toward the edges as in the reference (a uniform
+  `rgbashift` reads as a glitch). An optional bloom into `color`.
+- **whip:** a mirror-tiled strip three frames wide, so no border ever shows. The travel eases in, then out, the
+  directional blur follows the speed, and a light chroma offset appears at the peak.
+
+Trade-off, stated plainly: a GLSL compositor would allow *overlapping* transitions (a true crossfade into a warp, the
+fardinpathan bending shape, double exposure). That needs clip handles and a second renderer. It is out of scope
+here (§10), not a quality choice we made for speed.
 
 ## 8. Performance
 
