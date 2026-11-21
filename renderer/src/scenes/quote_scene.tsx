@@ -10,10 +10,11 @@ export const QuoteScene: React.FC<{ s: SceneData }> = ({ s }) => {
   const frame = useCurrentFrame();
   const { fps, height } = useVideoConfig();
   const pal = palette(s);
-  const ps = pages(s.words, 12, 64);
+  // short pages in big type: a quote must read at a glance on a phone (the creative critic found 96-128 px too small)
+  const ps = pages(s.words, 8, 44);
   const page = ps[pageAt(ps, frame)] ?? [];
   const chars = page.reduce((a, w) => a + w.text.length + 1, 0);
-  const size = chars > 48 ? 96 : chars > 30 ? 112 : 128;
+  const size = chars > 34 ? 124 : chars > 22 ? 142 : 160;
   const linesEst = Math.max(1, Math.ceil((chars * size * 0.42) / COL.w));
   const blockTop = Math.max(height * 0.26, height * 0.43 - (linesEst * size * 1.3) / 2);
   const mark = interpolate(frame, [0, Math.round(0.4 * fps)], [0, 1], { ...clamp, easing: easeOut });
@@ -31,7 +32,7 @@ export const QuoteScene: React.FC<{ s: SceneData }> = ({ s }) => {
             return (
               <span key={`${w.f}-${k}`} style={{ opacity: on, display: "inline-block" }}>
                 {w.key ? (
-                  <Highlight progress={sweep} seed={s.index * 31 + k} color={hexA(pal.light ? s.accent || pal.key : pal.key, 0.8)} iterations={1}
+                  <Highlight progress={sweep} seed={s.index * 31 + k} color={s.style === "accent" ? "rgba(255,255,255,0.85)" : hexA(pal.light ? s.accent || pal.key : pal.key, 0.8)} iterations={1}
                     padding={{ left: 8, right: 8, top: 0, bottom: 0 }} style={{ display: "inline-block" }}>
                     <span style={{ color: sweep > 0.55 ? "#111111" : pal.ink }}>{w.text}</span>
                   </Highlight>

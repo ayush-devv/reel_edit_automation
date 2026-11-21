@@ -18,7 +18,9 @@ export const IconScene: React.FC<{ s: SceneData; p: SceneProps }> = ({ s, p }) =
   const label = s.text.trim().toUpperCase();
   const lastAt = s.reveal_f.length ? s.reveal_f[s.reveal_f.length - 1] : 0;
   const lsize = label ? Math.max(90, Math.min(190, fitText({ text: label, withinWidth: COL.w, fontFamily: DISPLAY, fontWeight: 400 }).fontSize)) : 0;
-  const ls = frame < lastAt + 3 ? 0 : spring({ frame: frame - lastAt - 3, fps, config: { damping: 200 } });
+  // the label is the scene's headline: it lands just after the cut in, so the frame reads before the first noun is said
+  const ls = spring({ frame: frame - 4, fps, config: { damping: 200 } });
+  void lastAt;
   const total = n * badge + (n - 1) * gap;
   return (
     <>
@@ -29,6 +31,10 @@ export const IconScene: React.FC<{ s: SceneData; p: SceneProps }> = ({ s, p }) =
           const sp = frame < at ? 0 : spring({ frame: frame - at, fps, config: { damping: 10, stiffness: 190, mass: 0.7 } });
           const bob = Math.sin(((frame - at) / fps) * Math.PI * 2 / 2.2 + i) * 8;
           const x = (width - total) / 2 + i * (badge + gap);
+          if (sp === 0) {  // an icon not said yet: its slot waits as a faint ring, so the layout is balanced from the cut in
+            return <div key={i} style={{ position: "absolute", left: x, top: cy - badge / 2, width: badge, height: badge, borderRadius: "50%",
+              border: `4px dashed ${hexA(pal.light ? "#141414" : "#FFFFFF", 0.25)}` }} />;
+          }
           return (
             <div key={i} style={{ position: "absolute", left: x, top: cy - badge / 2 + bob, width: badge, height: badge, borderRadius: "50%",
               // line icons come white (ink on light scenes): an accent scene gets dark glass so they read

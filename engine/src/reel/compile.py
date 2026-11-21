@@ -949,10 +949,16 @@ def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word
         if s.kind.value == "stat_scene":  # the count lands as the number is said, then holds to be read
             count_f = max(sec(500_000), frame(s.to_word) - start)
             end = max(end, start + count_f + sec(900_000))
+        if s.kind.value in ("list_scene", "icon_scene") and s.reveal_words and s.reveal_words[-1] in by:
+            # the last point / icon must be read, not flashed: hold the scene a beat past it (never into the next cutaway:
+            # the clamp below). Coverage trial reel 1: 'Meaning' was on screen 0.4 s and the Reviewer never saw it
+            end = max(end, frame(s.reveal_words[-1]) + sec(scene_kit.LAST_REVEAL_HOLD_US))
         raw.append((s, ids, frame, start, end, count_f))
-    starts = sorted([a for a, _b in cutaways] + [r[3] for r in raw])
     events = []
     for s, ids, frame, start, end, count_f in sorted(raw, key=lambda r: r[3]):
+        # the next cutaway's start: the other scenes' and the full b-roll's (never this scene's own nominal start, which the
+        # cut snap below may move: clamping to it cut a list to 3 frames)
+        starts = sorted([a for a, _b in cutaways] + [r[3] for r in raw if r[0] is not s])
         cut_before = max((c for c in cuts if start - BROLL_SNAP_F <= c < start), default=None)
         if cut_before is not None and (not events or cut_before >= events[-1].end_f):
             start = cut_before

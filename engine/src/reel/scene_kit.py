@@ -35,6 +35,7 @@ TITLE_MAX_WORDS = 5
 MIN_US = 1_000_000  # a scene must be read: at least a second on screen …
 MAX_US = {"list_scene": 10_000_000, "type_scene": 6_500_000, "quote_scene": 7_000_000, "icon_scene": 6_500_000, "stat_scene": 6_500_000}
 HOOK_CLEAR_US = 1_000_000  # … and never in the reel's first second (the viewer meets the speaker first)
+LAST_REVEAL_HOLD_US = 900_000  # a list's last point / an icon scene's last icon stays at least this long after it pops
 GAP_MERGE_F = 12  # a speaker sliver shorter than this between two cutaways reads as a flash: the earlier cutaway runs on
 SAME_KIND_RUN = 2  # at most this many scenes of one kind in a row
 DIR = "render/scenes"

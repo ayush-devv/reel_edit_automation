@@ -159,7 +159,7 @@ export const SpokenLine: React.FC<{ s: SceneData; pal: Palette }> = ({ s, pal })
         const on = frame >= w.f && frame < Math.max(w.end_f, w.f + 6);
         return (
           <Land key={`${w.f}-${k}`} at={w.f} rise={16}
-            style={{ fontFamily: SANS, fontWeight: 800, fontSize: 66, lineHeight: 1.15, color: on ? pal.key : pal.ink,
+            style={{ fontFamily: SANS, fontWeight: 800, fontSize: 66, lineHeight: 1.15, color: on ? pal.accent : pal.ink,
               textShadow: pal.light ? "none" : "0 4px 18px rgba(0,0,0,0.45)" }}>
             {w.text}
           </Land>

@@ -32,7 +32,7 @@ export const TypeScene: React.FC<{ s: SceneData }> = ({ s }) => {
               justifyContent: "center" }}>
               {/* the outline waits in place from the cut in: the frame is designed before the word is said */}
               <span style={{ position: "absolute", fontFamily: DISPLAY, fontSize: size, lineHeight: 1, color: "transparent", letterSpacing: 2,
-                WebkitTextStroke: `3px ${hexA(pal.light ? "#141414" : "#FFFFFF", 0.22)}`, opacity: 1 - sp }}>{texts[k]}</span>
+                WebkitTextStroke: `4px ${hexA(pal.light ? "#141414" : "#FFFFFF", 0.42)}`, opacity: 1 - sp }}>{texts[k]}</span>
               <span style={{ position: "absolute", fontFamily: DISPLAY, fontSize: size, lineHeight: 1, color: colour, letterSpacing: 2,
                 opacity: Math.min(1, sp * 1.8), scale: String(1.18 - 0.18 * sp), translate: `0px ${(1 - sp) * -30}px`,
                 textShadow: pal.light ? "none" : "0 10px 40px rgba(0,0,0,0.45)" }}>{texts[k]}</span>

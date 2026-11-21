@@ -368,6 +368,70 @@ def test_the_creative_critic_is_stored_apart_and_never_holds_a_reel():
     assert any("rhythm_variety" in ln for ln in creative_critic.md(creative))
 
 
+# ------------------------------------------------------------------ trial fixes (coverage trial, reel 1)
+
+
+def test_a_list_holds_its_last_point_long_enough_to_read():
+    """Trial reel 1: the list ended 0.4 s after 'Meaning' popped and the Reviewer never saw it."""
+    from fractions import Fraction
+
+    s = _scene("s3", "list_scene", "k02", 18, 26, "", items=["Ten percent", "Salary day"], reveal=[19, 26])
+    tl = compile_timeline(_story(), _finish(scenes=[s]), WORDS, CLIPS, FPS, IDX)
+    ev = tl.designed[0]
+    assert ev.end_f - (ev.start_f + ev.reveal_f[-1]) >= int(Fraction(9, 10) * FPS)
+    nxt = _scene("s4", "type_scene", "k03", 0, 4, "today")  # never into the next cutaway
+    tl2 = compile_timeline(_story(), _finish(scenes=[s, nxt]), WORDS, CLIPS, FPS, IDX)
+    a, b = tl2.designed
+    assert a.end_f <= b.start_f
+
+
+def test_scene_reels_lay_cutaways_by_frame_number_and_legacy_reels_keep_their_graph(monkeypatch):
+    monkeypatch.setattr(render, "source_size", lambda p: (1080, 1920) if "scenes" in str(p) else (1920, 1080))
+    br = Broll(id="b1", asset="br_city", item="k02", from_word=19, to_word=20, mode="full", reason="r")
+    tl = compile_timeline(_story(), _finish(scenes=[_scene(a=23)], broll=[br]), WORDS, CLIPS, FPS, IDX)
+    graph = render.build_command(tl, ROOT, ROOT / "o.mov")
+    graph = graph[graph.index("-filter_complex") + 1]
+    for c in (v for v in tl.video if v.id.startswith(("br_", "sc_"))):  # b-roll too, in a reel with scenes
+        assert f"eof_action=repeat:enable='between(n\\,{c.at_f}\\,{c.at_f + c.dur_f - 1})'" in graph
+    legacy = compile_timeline(_story(), _finish(broll=[br]), WORDS, CLIPS, FPS, IDX)
+    lg = render.build_command(legacy, ROOT, ROOT / "o.mov")
+    assert "overlay=0:0:eof_action=pass:repeatlast=0" in lg[lg.index("-filter_complex") + 1]
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not __import__("reel.config", fromlist=["x"]).ffmpeg_path().exists(), reason="needs pinned ffmpeg")
+def test_the_exact_cutaway_covers_its_last_frame_over_a_concatenated_base(tmp_path):
+    """The bug the trial found: over a base concatenated from 1/30000-timescale shots, the legacy overlay drops a
+    1/90000-timescale clip's LAST frame (the speaker flashes for one frame at the end of every cutaway)."""
+    import subprocess
+
+    import numpy as np
+
+    from reel import config
+
+    ff, r = str(config.ffmpeg_path()), "30000/1001"
+    m1, m2, sec = tmp_path / "m1.mov", tmp_path / "m2.mov", tmp_path / "sec.mov"
+    for p, c in ((m1, "gray"), (m2, "darkgray")):
+        subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", f"color={c}:s=64x64:r={r}", "-frames:v", "40", "-c:v", "prores_ks",
+                        "-video_track_timescale", "30000", str(p)], check=True)
+    subprocess.run([ff, "-v", "error", "-y", "-f", "lavfi", "-i", f"color=white:s=64x64:r={r}", "-frames:v", "10", "-c:v", "prores_ks",
+                    "-video_track_timescale", "90000", str(sec)], check=True)
+    at, dur = 12, 10
+    base = "[0:v]trim=end_frame=15,setpts=PTS-STARTPTS[a];[1:v]trim=end_frame=25,setpts=PTS-STARTPTS[b];[a][b]concat=n=2:v=1:a=0[m]"
+    clip = f"[2:v]trim=end_frame={dur},setpts=PTS-STARTPTS+{at}*1001/30000/TB,setsar=1[s]"
+
+    def covered(exact: bool) -> list[int]:
+        out = tmp_path / f"{exact}.raw"
+        g = f"{base};{clip};" + render.cutaway_overlay("m", "s", "v", at, dur, exact=exact)
+        subprocess.run([ff, "-v", "error", "-y", "-i", str(m1), "-i", str(m2), "-i", str(sec), "-filter_complex", g, "-map", "[v]",
+                        "-r", r, "-fps_mode", "cfr", "-f", "rawvideo", "-pix_fmt", "gray", str(out)], check=True)
+        arr = np.fromfile(out, np.uint8).reshape(-1, 64, 64)
+        return [k for k, f in enumerate(arr) if f.mean() > 200]
+
+    assert covered(True) == list(range(at, at + dur))
+    assert covered(False) == list(range(at, at + dur - 1))  # the legacy graph's lost frame (kept for legacy byte-identity)
+
+
 # ------------------------------------------------------------------ the real renderer (one still per kind)
 
 

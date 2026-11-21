@@ -60,7 +60,8 @@ def scene_lines(style) -> list[str]:
         "  - `stat_scene` (`value` = the number the speaker says, `text` with {n}, to_word = the word that says it) — only for a spoken number (checked "
         "like a counter);",
         "  - `quote_scene` (`text` = the 1–4 key words to mark as they are said) — a line worth reading as a quote: advice, a definition, a turn.",
-        "  `style` dark | light | accent (one design system: two or three colours from the style's tokens; vary them across scenes), `color_role` "
+        "  `style` dark | light | accent (one design system: pick TWO of them for the whole reel and alternate them; three backgrounds read as "
+        "three different reels), `color_role` "
         "answer | problem | neutral for the key words. Never three scenes of one kind in a row. Nothing else draws over a scene (no motion, graphic, "
         "b-roll, effect, cut-out); no transition at a cut a scene covers or touches. The engine adds the sound (a whoosh in, a note per point …).",
         "- **Coverage** (`coverage`): one entry per story item, in order: `source` speaker | scene | broll | backdrop_card | pip and `shown_by` = "
