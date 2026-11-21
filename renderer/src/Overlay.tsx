@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from "react";
 import { AbsoluteFill, continueRender, delayRender, interpolate, OffthreadVideo, Sequence, spring, staticFile, useCurrentFrame } from "remotion";
 import { Graphics } from "./Graphics";
+import { FACES } from "./kit/common";
+import { MotionLayer } from "./kit";
 import { Box, CaptionPage, CaptionTrack, CaptionWord, FaceSpan, Flash, OverlayProps, Pip, Title } from "./types";
 
 // ------------------------------------------------------------------ tokens
@@ -76,6 +78,8 @@ function spanAt(faces: FaceSpan[], f: number): FaceSpan | undefined {
 
 const Captions: React.FC<{ track: CaptionTrack; p: OverlayProps }> = ({ track, p }) => {
   const frame = useCurrentFrame();
+  // a motion element shows the line itself over these windows (engine: captions.hidden)
+  if ((track.hidden ?? []).some(([a, b]) => frame >= a && frame < b)) return null;
   const page: CaptionPage | undefined = track.pages.find((pg) => frame >= pg.start_f && frame < pg.end_f);
   if (!page) return null;
   const span = spanAt(p.faces, page.start_f);
@@ -148,6 +152,9 @@ const Captions: React.FC<{ track: CaptionTrack; p: OverlayProps }> = ({ track, p
     // so a growing word never runs into its neighbour ("thismessage")
     const grow = emphScale * (t.anim === "pop" ? 1.06 : 1) - 1;
     const extra = (size * grow * Math.max(3, w.text.length) * CHAR_EM(upperHeavy)) / 2;
+    // keyword_swap: this word in another face, in its role's colour (engine: CaptionWord.face / color)
+    const face = w.face ? FACES[w.face] : undefined;
+    if (w.color) color = w.color;
     return (
       <span
         key={w.i}
@@ -156,6 +163,7 @@ const Captions: React.FC<{ track: CaptionTrack; p: OverlayProps }> = ({ track, p
           margin: `0 ${size * 0.16 + extra}px`,
           color,
           opacity,
+          ...(face ? { fontFamily: face.family, fontWeight: face.weight, fontStyle: face.style ?? "normal" } : {}),
           transform: `translateY(${dy}px) scale(${scale})`,
           WebkitTextStroke: stroke ? `${Math.round(size * 0.11)}px ${colourOf(t.stroke, "#000000")}` : undefined,
           paintOrder: "stroke fill",
@@ -302,23 +310,34 @@ const PipCard: React.FC<{ pip: Pip; p: OverlayProps }> = ({ pip, p }) => {
 
 // ------------------------------------------------------------------ root
 
-function useFonts(tokens: Record<string, string>) {
+/** Loads the caption font, Inter and the keyword-swap faces in use; true once they are loaded. Text measured with
+ *  fitText (the motion kit) waits for it, so it never measures fallback metrics; the frame is released after that render. */
+function useFonts(tokens: Record<string, string>, faces: string[]): boolean {
   const [handle] = useState(() => delayRender("fonts"));
+  const [ready, setReady] = useState(false);
+  const key = faces.join(",");
   useEffect(() => {
     const fam = fontFamily(tokens.font);
     const specs = [`${num(tokens.weight, 700)} 80px "${fam}"`, `800 80px "${fam}"`, `900 80px "Inter"`, `800 80px "Inter"`,
-                   `700 80px "Inter"`, `500 80px "Inter"`];
+                   `700 80px "Inter"`, `500 80px "Inter"`,
+                   ...faces.map((f) => FACES[f]).filter(Boolean).map((f) => `${f.style ?? "normal"} ${f.weight} 80px "${f.family}"`)];
     Promise.all(specs.map((s) => document.fonts.load(s)))
       .then(() => document.fonts.ready)
-      .then(() => continueRender(handle))
-      .catch(() => continueRender(handle));
-  }, [handle, tokens.font, tokens.weight]);
+      .then(() => setReady(true))
+      .catch(() => setReady(true));
+  }, [tokens.font, tokens.weight, key]);
+  useEffect(() => {
+    if (ready) continueRender(handle);
+  }, [ready, handle]);
+  return ready;
 }
 
 export const Overlay: React.FC<OverlayProps> = (p) => {
   const tokens = p.captions?.tokens ?? {};
   const graphics = p.graphics ?? [];
-  useFonts(tokens);
+  const motion = p.motion ?? [];
+  const faces = [...new Set((p.captions?.pages ?? []).flatMap((pg) => pg.words.map((w) => w.face ?? "")).filter(Boolean))];
+  const fontsReady = useFonts(tokens, faces);
   const behind = p.layer === "behind";
   const titles = p.titles.filter((t) => (t.layer === "behind") === behind);
   if (behind) {
@@ -332,6 +351,7 @@ export const Overlay: React.FC<OverlayProps> = (p) => {
     <AbsoluteFill style={{ backgroundColor: "transparent" }}>
       <Graphics graphics={graphics} p={p} layer="under" />
       {p.captions ? <Captions track={p.captions} p={p} /> : null}
+      {motion.length && fontsReady ? <MotionLayer events={motion} p={p} /> : null}
       <Titles titles={titles} tokens={tokens} p={p} />
       <Graphics graphics={graphics} p={p} layer="over" />
       {(p.pips ?? []).map((pip) => (
