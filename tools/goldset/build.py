@@ -122,10 +122,17 @@ def match(short: list[tuple[str, float]], episode: list[tuple[str, float]]) -> t
 
 def download(url: str, out: Path, section: tuple[float, float] | None = None) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    opts = {"format": "bv*[height<=1920][ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "merge_output_format": "mp4", "outtmpl": str(out.with_suffix(".%(ext)s"))}
+    # The best picture YouTube has, up to 4K, highest bitrate first. The old filter (`[ext=mp4]`, height <= 1920) picked
+    # a 1.2 Mbps AV1 1440p stream where a 4K VP9 one at 7-18 Mbps existed: the gold reels then lost to the pro edit on
+    # picture quality alone (docs/product/claude-motion-and-sound.md §3.6).
+    opts = {"format": "bv*[height<=2160]+ba/b", "format_sort": ["res:2160", "tbr"], "merge_output_format": "mp4",
+            "outtmpl": str(out.with_suffix(".%(ext)s"))}
     if section:
         opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [section])
         opts["force_keyframes_at_cuts"] = True
+        # cutting on exact frames re-encodes the section: keep it near-lossless instead of ffmpeg's defaults
+        opts["external_downloader_args"] = {"ffmpeg_o": ["-c:v", "libx264", "-preset", "slow", "-crf", "14", "-pix_fmt", "yuv420p",
+                                                         "-c:a", "aac", "-b:a", "256k"]}
     with ydl(**opts) as y:
         y.download([url])
 
