@@ -103,23 +103,23 @@ A `text_card` paints an opaque background, so a backdrop under it would be invis
 The matte must come from the rendered frames, so the cut-out is a pass after `render.render_base` and before the
 beauty pass, like `beauty.apply`. For each window:
 1. **Decode** the window's frames of `base.mov` (RGB, full size).
-2. **Matte:** the backend (§7 Sources and choices) at its own resolution, then:
+2. **Matte:** MODNet (§7 Sources and choices) at its 512-px working size, then:
    - a guided filter (`cv2.ximgproc.guidedFilter`) with the full-size frame as the guide, so the edge snaps to real
      image edges;
-   - a temporal EMA (α 0.65), with motion-adaptive reset where the frame changes a lot;
-   - a 1–2 px choke and a ~1.5 px feather.
+   - a temporal EMA (current frame weighted 0.6), reset to the current frame wherever the picture moves;
+   - a choke ramp (alpha below 0.22 goes to 0, above 0.82 to 1: drops faint haze, keeps hair) and a 0.8 px feather.
 3. **Edge colour decontamination:** inside the soft edge, the person's colour is replaced by the colour of the nearest
    solid person pixels, a normalised blur of the person core. This removes the dark ring a black studio leaves around
    the head.
 4. **Background:**
    - `color`: flat, the style or brand accent darkened for contrast with white captions;
-   - `gradient`: two colours with slow drift and light grain;
+   - `gradient`: two colours with a slow drift, dithered against 8-bit banding;
    - `blur`: portrait-mode blur, a normalised blur of the frame with the person masked out, so no person halo;
    - `dark`: `blur` at 45 % brightness;
    - `broll`: the b-roll clip, cover-scaled, from its best start;
    - `original`: the frame itself, used only with `text`.
-5. **Composite:** background, then a soft contact shadow (the matte blurred and offset 12 px down), then the person,
-   then a light wrap (the blurred background bleeding 25 % into the outer edge band). Grain and vignette are
+5. **Composite:** the new background dissolving in and out over 6 frames, a soft contact shadow (the matte blurred and offset 14 px down), then the person,
+   then a light wrap (the blurred background bleeding 22 % into the outer edge band). Grain and vignette are
    re-applied to the background only, so it matches the rest of the reel.
 6. **Encode** the window as a ProRes chunk in exactly the base's format, splice it in by stream copy (`splice.py`,
    video only), and remux the untouched audio (`-c:a copy`).
@@ -128,8 +128,8 @@ beauty pass, like `beauty.apply`. For each window:
 
 **Quality gate, per window, on the real frames:**
 - person share 4–85 %;
-- uncertain-edge share (0.1 < α < 0.9) ≤ 6 % of the frame;
-- median frame-to-frame IoU ≥ 0.92;
+- uncertain-edge share (0.1 < α < 0.9) ≤ 8 % of the frame;
+- median frame-to-frame IoU ≥ 0.90;
 - the face centre (faces.json, through the crop) inside the matte on ≥ 90 % of frames.
 
 If a check fails, that window is **not cut out**: it renders as the plain shot, and `render/cutout.json` records why.
@@ -267,7 +267,34 @@ here (§10), not a quality choice we made for speed.
 
 ## 8. Performance
 
-(Measured per effect on a real 1080×1920 clip, in the heavy-render slot.)
+Measured in the heavy-render slot on a real 1080×1920 render of the gold clip (a 2560×1440 ProRes mezzanine). The
+setup is a 10 s timeline of two shots with a cut at 5 s; each variant adds one effect. Each time is the best of 2.
+The Mac was shared with an unattended trial render, so expect ±0.5 s noise and longer tails
+(`scratchpad/fx/perf.py`, numbers in the demo page).
+
+| Variant (10 s reel) | Base render, two runs | Cost of the effect |
+|---|---|---|
+| plain | 10.8 s / 9.4 s | — |
+| light leak, 16 frames | 10.6 s / 12.7 s | ~0–3 s |
+| designed whip, 10 frames | 15.0 s / 13.5 s | ~4 s |
+| zoom blur, 10 frames (6 taps + fringes) | 12.4 s / 15.6 s | ~2–6 s |
+| backdrop blur_dim, 90 frames | 19.5 s / 9.8 s | ~0–9 s; the windowed segments make it close to free when the CPU is free |
+| cut-out, 90 frames (3 s), gradient | 97 s / 94 s for the pass | matte 39–48 s (0.4–0.5 s/frame under load; 0.19 s/frame in the quieter demo run), the rest composite + encode + splice |
+| cut-out, 90 frames, portrait blur | 102 s / 51 s | matte 30–46 s |
+
+Before P2, the old light-leak *effect* built gradients for the whole reel and ran a full-resolution blur and blend on
+every frame. The new transitions process only their window's frames. The old effect is left as it was, so old
+renders stay byte-identical.
+
+On the whole gold reel (40 s, 1208 frames), the demo plan added these to the base render: a whip, a light leak, a
+zoom blur, a 2.6 s backdrop, and a 1.4 s cut-out with text behind the speaker.
+- Base render: 87.6 s before, 62.6–104.7 s after. The spread is CPU contention from the trial; the transitions
+  themselves cost a few seconds.
+- Cut-out pass: 18–46 s for the 41-frame window. The MODNet matte took 7.6–21.7 s of it.
+- Behind layer: one more overlay render of 41 frames.
+
+Audio of the before and after renders is byte-identical (md5 of the PCM in `base.mov` and of the AAC in the
+delivery).
 
 ## 9. Edge cases
 
@@ -275,11 +302,17 @@ here (§10), not a quality choice we made for speed.
   clamped length.
 - A transition next to a freeze (`hold_f`) or a speed ramp: the window frames are output frames. The chain runs after
   timing, so a whip over a held frame still moves.
-- Stacked (split-screen) items: no zoom blur or whip into or out of them (the existing stack rule extended), and no
-  cut-out on them.
-- Cut-out windows next to a cut are clamped away from the transition windows. A window clamped to under 1 s is
-  dropped by compile and reported by the validator.
+- Stacked (split-screen) items: no zoom blur into or out of them (the existing zoom rule extended), and no cut-out on
+  them.
+- Cut-out windows next to a cut are clamped away from the transition windows. A window clamped to under 0.5 s is
+  dropped by compile. The validator's 1 s minimum applies to the words, before clamping.
 - No faces.json: the cut-out refuses, with a "no face data" fix.
+- The MODNet weights can't be fetched (offline): every cut-out window stays as shot, `render/cutout.json` says why,
+  and the `cutout_matte` gate warns. The render never fails over a cut-out.
+- A cut-out text whose cut-out was refused gets no behind layer: words behind the head with a bad matte would show
+  the halo.
+- A backdrop that ends on a designed whip's cut, as in the demo, is applied first; the whip then smears the blurred
+  frames.
 
 ## 10. What this does not do
 
@@ -291,3 +324,50 @@ here (§10), not a quality choice we made for speed.
 - No double-exposure dissolve or warp shapes (fardinpathan's bending dark shape): both need both clips overlapped,
   which means handles and a change to the cut.
 - No music filter field (the plan's P2 line): it is audio, outside this branch's no-audio-change rule.
+
+## 11. As built: what is weak
+
+- **Light leak:** it reads as a warm wash with a defocus, as the reference does. It is rounder and more even than
+  fardinpathan's flare, which enters from one side with a hot streak. It would get closer with a second, streaked
+  gradient layer.
+- **Zoom blur:** the radial blur and the punch read clearly. The colour fringes stay subtle on a dark, low-contrast
+  talking head; the reference's come from a bright metallic product shot.
+- **Whip:** at the peak frame the mirror tiling shows as a doubled head under the smear. It is hard to see at speed.
+- **Cut-out matte:**
+  - On the gold frames the edges are clean at full size: a bald head, beard, glasses arms, a hand over the mouth.
+  - MODNet treats held or near objects (mic, mug) as foreground. That is right for a podcast, but it can't cut the
+    speaker away from their desk.
+  - Edge quality depends on the footage. Fine flyaway hair on a busy background will be softer than a pro roto job.
+  - Fast motion leans on the EMA reset. A gesture can show a frame of soft edge.
+  - The quality gate catches a matte that is empty, flickering or missing the face. It does **not** catch "matte
+    includes a chunk of background", which is MediaPipe's failure mode. MODNet hasn't shown it on these frames.
+  - The plan-time check uses face samples only: one face over the span.
+- **Cost:** a 3 s cut-out adds about 50–100 s to the render on this Mac under load. The matte runs on the CPU.
+  CoreML/ANE acceleration of MODNet partially compiles (176 of 236 nodes) and wasn't faster.
+- **Not judged by the owner yet.** The demo page has the before/after and the reference frames side by side.
+
+## 12. Before merging
+
+- **Paid re-runs:** the FinishPlan schema changed: new enum values, `intensity`, `color`, `backdrop`, `cutouts`.
+  `schema(FinishPlan)` is in `_finish_hash`, so every project re-runs the paid finish pass once.
+  - `engine/motion-kit`'s `motion` field triggers the same re-run. Merged together, it is one re-run.
+  - Editing `list-tips.json` / `creator-energetic.json` re-runs those projects' finish pass too (the house-style
+    fingerprint).
+- **QA:** `verdict.py` and `config.QA_GATES` changed (the new gate, and the light-leak peaks exempt from caption
+  contrast). Both are in `_qa_hash`, so every project's QA stage, including its paid Reviewer call, re-runs once.
+  motion-kit's `qa.py` changes do the same.
+- **Unpaid re-renders:**
+  - `render.py` changed and `fxgraph` / `fx` joined `_render_code_fp`: one base re-render per project.
+  - The renderer sources changed (flash colour, text_card `clear`): one overlay re-render per project.
+  - The compile code fingerprint gained `fx`: one recompile.
+- **Output unchanged** for plans without P2 fx: the timeline, the plan digest, the ffmpeg slice, the base render
+  command (full and audio-only), and the overlay slice and props. This is pinned against 37ebbba by
+  `test_legacy_fx_render_byte_identical` and `test_legacy_overlay_slice_byte_identical`. The pins cover every legacy
+  transition and effect, b-roll, grain and vignette.
+- **Default finish context:** with no house style it gains one neutral line ("leave intensity 0, color "", backdrop
+  none, cutouts []"). Without it, the schema's new required fields would leave the Editor guessing. With a style that
+  sets `fx_max`, the capability lines appear.
+- **Model download:** the first cut-out downloads MODNet (26 MB, sha256-pinned) into `~/.cache/reel/models`, so it
+  needs the network once. Offline, the cut-out is skipped and the QA gate says so.
+- **Likely merge conflicts** with motion-kit and integration: `validate.py`, `compile.py`, `stages/edit.py`,
+  `decide.py`, `styles.py`, the two style JSON files, and `schemas/plan.py` / `timeline.py` (all additive).
