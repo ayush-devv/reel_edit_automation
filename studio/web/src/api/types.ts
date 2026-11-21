@@ -319,6 +319,19 @@ export interface Brief {
   accept_credits?: boolean;
   /** 3c.1 beauty pass (opt-in). */
   beauty?: boolean;
+  /** Extra footage some reference styles need (brief.py BriefInputs); recorded only, nothing uses it yet. */
+  inputs?: BriefInputs;
+}
+
+/** engine/src/reel/brief.py BriefInputs: paths are as typed (files, folders or URLs). */
+export interface BriefInputs {
+  /** Screen recordings / screenshots of the product (tutorial reels). */
+  product_screens?: string[];
+  /** Every camera angle of the shoot (multicam). */
+  camera_angles?: string[];
+  /** Are these the camera originals, not compressed copies? null = not said. */
+  camera_originals?: boolean | null;
+  notes?: string | null;
 }
 
 export const USE_CATEGORIES = ["political", "dating", "drugs", "alcohol", "gambling", "religious", "adult"] as const;

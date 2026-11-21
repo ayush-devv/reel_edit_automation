@@ -162,6 +162,11 @@ def punch_cap_note(inp: Inputs) -> str:
     return f" This footage allows at most {min(caps):.2f}: the engine caps larger punch-ins (the source has too few pixels)." if caps else ""
 
 
+def project_brief(inp: Inputs) -> brief_mod.Brief | None:
+    """The run's brief, else the one saved in the project (revise runs may not pass it)."""
+    return inp.brief or brief_mod.load_brief(project.brief_path(inp.ws))
+
+
 def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     lines = ["# What the renderer can do in this build", "",
              "- Colour: pick a look + strength (0.3–0.6 typical; `none` keeps the corrected footage).",
@@ -223,7 +228,8 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "  Limits: one element per band at a time; nothing in the top band during the hook title or a top-band graphic; at most one designed accent "
              "(ring, trail or burst) per 10 s; at most 12 elements per reel, with plain beats between them. Sound comes with the motion: the engine adds a "
              "cue for each move from the style's sound palette (a note per tile, rising; a scratch per mark; a whoosh per dock), so don't add SFX for them.",
-             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", ""]
+             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", "",
+             brief_mod.inputs_line(project_brief(inp)), ""]
     if inp.brand:
         lines += ["# Brand kit (overrides your token choices)", "", json.dumps(inp.brand.model_dump(exclude_none=True), indent=1, ensure_ascii=False), ""]
     from reel.color import LOOKS
@@ -489,6 +495,7 @@ def finish_pass(inp: Inputs, caller: Caller = claude_call.call) -> dict:
     ws = inp.ws
     story = project.load_json_model(StoryPlan, ws.path("plan", "story.json"))
     knowledge.write_library(ws)
+    atomic_write_json(ws.path("inputs.json"), brief_mod.inputs_record(project_brief(inp)))  # which extra inputs the brief gave
     atomic_write_bytes(ws.path("context", "finish_context.md"), finish_pack(inp, story).encode())
     from reel import adjustments
 

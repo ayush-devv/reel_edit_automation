@@ -230,7 +230,7 @@ export default function NewEdit() {
     <div className="w-full px-8 py-8">
       <PageHeader
         title="New edit"
-        subtitle="Add the raw footage and the client’s brief. Only the project name is required."
+        subtitle="Add the raw footage and the client’s brief. Only the project name and the spoken language are required."
         actions={
           Object.keys(templates).length > 0 ? (
             <div className="w-56">
@@ -398,6 +398,27 @@ export default function NewEdit() {
               <TF label="Reference reel (optional)" value={refUrl} onChange={setRefUrl} placeholder="/Users/you/Downloads/reference.mp4" hint="A video file on this Mac (links aren’t supported). The Editor studies its pacing and caption style." />
             </div>
           </Panel>
+
+          <Panel title="Extra footage (optional)">
+            <p className="mb-4 text-meta text-fg-muted">Some styles need more than the talk: product screens for a tutorial, every camera angle for a multicam edit. Recorded with the brief so the Editor knows they exist; they are not cut into this edit yet.</p>
+            <div className="space-y-4">
+              <TA label="Product screens" value={form.productScreens} onChange={(v) => set("productScreens", v)} rows={2} hint="One file, folder or link per line: screen recordings or screenshots of the product." placeholder="/Users/you/Clients/acme/app-screens" />
+              <TA label="Camera angles" value={form.cameraAngles} onChange={(v) => set("cameraAngles", v)} rows={2} hint="One file or folder per line: every angle of the shoot." placeholder={"/Volumes/Card/A-cam\n/Volumes/Card/B-cam"} />
+              <Field label="Are these the camera originals?" hint="Not compressed copies (from WhatsApp, Drive previews, screen recordings of the footage).">
+                <Segmented
+                  label="Are these the camera originals?"
+                  value={form.cameraOriginals}
+                  onChange={(v) => set("cameraOriginals", v)}
+                  options={[
+                    { value: "", label: "Not said" },
+                    { value: "yes", label: "Yes, originals" },
+                    { value: "no", label: "No, copies" },
+                  ]}
+                />
+              </Field>
+              <TF label="Notes on the extra footage" value={form.inputNotes} onChange={(v) => set("inputNotes", v)} placeholder="e.g. B-cam starts 2 s late" />
+            </div>
+          </Panel>
         </div>
 
         <div className="col-span-12 xl:col-span-7">
@@ -420,13 +441,12 @@ export default function NewEdit() {
           </Panel>
           <Panel title="Format">
             <div className="grid grid-cols-2 gap-x-4 gap-y-5">
-              <Field label="Language">
+              <Field label="Language *" error={touched ? errors.language : undefined} hint="The language spoken in the footage. It is never detected: a guess can turn Hindi speech into an English translation.">
                 <Segmented
                   label="Language"
                   value={form.language}
                   onChange={(v) => set("language", v)}
                   options={[
-                    { value: "auto", label: "Auto" },
                     { value: "en", label: "English" },
                     { value: "hi", label: "Hindi" },
                     { value: "hinglish", label: "Hinglish" },

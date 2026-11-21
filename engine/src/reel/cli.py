@@ -247,6 +247,30 @@ def story_checkin_wanted(args: argparse.Namespace, ws, options: dict) -> bool:
         return False
 
 
+def run_language(args: argparse.Namespace, project: Path) -> str | None | bool:
+    """The language `reel run` records, checked before anything is written (False: refused, the reason printed).
+
+    --language wins, else what this project's last run recorded (a re-run keeps it, and perception's input hash with
+    it). The brief's own `language` also satisfies the check but is not copied into the options (old hashes unchanged)."""
+    from reel import brief as brief_mod
+    from reel import config
+
+    prev = project / "run_options.json"
+    recorded = (json.loads(prev.read_text()) or {}).get("language") if prev.exists() else None
+    language = args.language or recorded
+    try:
+        from_brief = brief_mod.load_brief(args.brief).language if args.brief else None
+    except Exception as exc:  # noqa: BLE001 — a brief that does not load is refused here, not after ingest
+        print(f"error: the brief {args.brief} is not valid: {exc}", file=sys.stderr)
+        return False
+    try:
+        config.require_language(language or from_brief)
+    except config.LanguageRequired as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return False
+    return language
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     from reel.runner import run_pipeline
     from reel.stages import EDIT_PIPELINE, PIPELINE
@@ -259,9 +283,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 2
     src = Path(args.input).resolve()
     project = Path(args.project).resolve() if args.project else Path.cwd() / "projects" / src.stem
+    language = run_language(args, project)
+    if language is False:
+        return 2
     ws = Workspace.create(project)
     absolute = lambda p: str(Path(p).resolve()) if p else None  # noqa: E731
-    options = {"input": str(src), "fps": args.fps, "encoder": args.encoder, "language": args.language,
+    options = {"input": str(src), "fps": args.fps, "encoder": args.encoder, "language": language,
                "brief": absolute(args.brief), "brand": absolute(args.brand), "asr_repo": args.asr_repo, "skip_visual": args.skip_visual,
                "broll": absolute(args.broll), "reference": absolute(args.reference), "stock": args.stock}  # None = on when a key is saved
     options["skip_review"] = args.skip_review
@@ -832,7 +859,9 @@ def _cmd_dry_run(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="reel", description="Claude-driven reel editor engine")
+    from reel import config
+
+    parser =argparse.ArgumentParser(prog="reel", description="Claude-driven reel editor engine")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -848,7 +877,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fps", help="override project fps, e.g. 30 or 30000/1001")
     p.add_argument("--encoder", default="prores_ks", choices=["prores_ks", "prores_videotoolbox"])
     p.add_argument("--force", action="append", help="re-run a stage even if up to date (repeatable)")
-    p.add_argument("--language", help="speech language: en | hi (default: brief, else auto-detect)")
+    p.add_argument("--language", choices=list(config.LANGUAGES),
+                   help="speech language, required unless the brief or this project's last run says it (never auto-detected)")
     p.add_argument("--brief", help="client brief JSON (briefs/<project>.json)")
     p.add_argument("--brand", help="brand kit JSON (brands/<client>.json)")
     p.add_argument("--asr-repo", help="override the ASR model repo (default mlx-community/whisper-large-v3-turbo)")

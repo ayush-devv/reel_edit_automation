@@ -11,6 +11,24 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class BriefInputs(_Strict):
+    """Extra footage some reference styles need, as the owner gave it. Recorded only (inputs.json, the finish
+    context): nothing is ingested from these yet. Paths are as typed (files, folders or URLs), not checked."""
+
+    product_screens: list[str] = Field(default_factory=list)  # screen recordings / screenshots of the product (tutorial reels)
+    camera_angles: list[str] = Field(default_factory=list)  # every camera angle of the shoot (multicam)
+    camera_originals: bool | None = None  # are these the camera originals, not compressed copies? (None = not said)
+    notes: str | None = None
+
+    @field_validator("product_screens", "camera_angles")
+    @classmethod
+    def _paths(cls, v: list[str]) -> list[str]:
+        return [p.strip() for p in v if p and p.strip()]
+
+    def given(self) -> bool:
+        return bool(self.product_screens or self.camera_angles or self.camera_originals is not None or self.notes)
+
+
 class Brief(_Strict):
     project: str
     client: str | None = None
@@ -19,7 +37,7 @@ class Brief(_Strict):
     audience: str | None = None
     genre_hint: str | None = None  # e.g. genre.testimonial
     target_length_s: tuple[float, float] = (15.0, 60.0)
-    language: str | None = None  # en | hi | hinglish (None = detect)
+    language: str | None = None  # en | hi | hinglish (None: `reel run --language` must say; never auto-detected)
     caption_script: str = "latin"  # latin | devanagari | mixed
     must_keep_lines: list[str] = Field(default_factory=list)
     cta: str | None = None
@@ -35,6 +53,16 @@ class Brief(_Strict):
     accept_credits: bool = True  # False: the client won't carry credits, so CC BY music/SFX are left out
     beauty: bool = False  # 3c.1: gentle skin smoothing on the speaker (opt-in; never for minors)
     style: str | None = None  # a named house style (reel.styles: ~/.config/reel/styles/ or knowledge/styles/)
+    inputs: BriefInputs = Field(default_factory=BriefInputs)  # extra footage the reference styles need (recorded only)
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, v: str | None) -> str | None:
+        from reel.config import LANGUAGES
+
+        if v is not None and v not in LANGUAGES:
+            raise ValueError(f"language {v!r} must be one of {', '.join(LANGUAGES)}")
+        return v
 
     @field_validator("style")
     @classmethod
@@ -156,6 +184,24 @@ def load_brief(path: str | Path | None) -> Brief | None:
 
 def load_brand(path: str | Path | None) -> Brand | None:
     return Brand.model_validate_json(Path(path).read_text()) if path else None
+
+
+def inputs_record(brief: Brief | None) -> dict:
+    """What extra inputs the brief gave (written to the project's inputs.json): `given` names the ones present."""
+    i = brief.inputs if brief else BriefInputs()
+    given = [k for k, on in (("product_screens", i.product_screens), ("camera_angles", i.camera_angles),
+                             ("camera_originals", i.camera_originals is not None), ("notes", i.notes)) if on]
+    return {"given": given, **i.model_dump(mode="json")}
+
+
+def inputs_line(brief: Brief | None) -> str:
+    """One line for the Editor's finish context: which extra inputs exist (nothing uses them yet)."""
+    i = brief.inputs if brief else BriefInputs()
+    if not i.given():
+        return "Extra inputs: none given (no product screens, no extra camera angles)."
+    originals = {True: "camera originals", False: "compressed copies, not camera originals", None: "originals not said"}[i.camera_originals]
+    parts = [f"product screens: {len(i.product_screens) or 'none'}", f"camera angles: {len(i.camera_angles) or 'none'} ({originals})"]
+    return "Extra inputs the owner gave (recorded only — not in this edit's footage yet): " + "; ".join(parts) + (f"; notes: {i.notes}" if i.notes else "") + "."
 
 
 def vocabulary_sources(brief: Brief | None, brand: Brand | None, ocr_texts: list[str] | None = None) -> tuple[list[str], list[str]]:
