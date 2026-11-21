@@ -201,7 +201,8 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
         if t.get("layer") != "behind":  # the behind-the-subject title is meant to sit behind the head
             t.update(title_layout(t, spans, tl.width, tl.height))
     return {"fps": float(fps), "width": tl.width, "height": tl.height, "duration_f": tl.duration_f,
-            "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE}
+            "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE,
+            **({"motion": d["motion"]} if d.get("motion") else {})}  # absent when empty: props without motion are unchanged
 
 
 def stack_geo(shots: list, src_w: int, src_h: int, out_w: int, out_h: int) -> dict | None:
