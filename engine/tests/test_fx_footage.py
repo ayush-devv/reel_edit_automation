@@ -54,9 +54,12 @@ def _graph_hash(tl, tmp=None, **kw) -> str:
 
 
 # Pinned on engine/motion-kit 37ebbba, before any P2 code. Update only for an intended change to compile or render.
+# Re-pinned on engine/polish, deliberately: plan "b"'s base graph (column 4) only, because every full-frame b-roll now
+# uses the exact cutaway overlay (render.cutaway_overlay(exact=True): the b-roll's last frame is no longer lost to the
+# speaker). Was "f821b5ba9ec43234". Its timeline, digest, ffmpeg slice and audio-only graph are unchanged.
 LEGACY = (
     ("a", "da783fc546a33488", "f89b840dc2b972f8", "e9c2159c6bc3989d", "6c1e66e65a9f118d", "01ec943e86c6091c"),
-    ("b", "7d44a13b27315db2", "f5fe6a271d35ea9c", "bd40da98e9e1d766", "f821b5ba9ec43234", "a303849cfe59d45b"),
+    ("b", "7d44a13b27315db2", "f5fe6a271d35ea9c", "bd40da98e9e1d766", "20124a64a8b9c3fc", "a303849cfe59d45b"),
 )
 
 
