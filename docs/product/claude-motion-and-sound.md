@@ -172,6 +172,55 @@ Cap the delivery bitrate. Grain is temporal noise, and the creator-energetic ree
 
 M1 and M3 are code with tests. M2, M4 and M5 are judged by the owner on the gold set, re-run with the best-quality sources.
 
+### 4.1 Revised after an independent code review and a package spike (2026-11-21); supersedes the table above
+
+**Spike: Remotion 4.0.543 in a scratch project**, rendered headless with `--gl=angle` to ProRes 4444 with alpha, the overlay's format.
+
+| Package or feature | Result |
+|---|---|
+| `rough-notation` highlight and strike | works |
+| `effects` zoom blur + chromatic aberration on text via `HtmlInCanvas` | works |
+| `motion-blur` (`HtmlInCanvasMotionBlur`) | real streaks |
+| `layout-utils` `fitText` | works |
+| `transitions` slide | works |
+| `effects` `lightLeak` | **renders opaque**: it can't sit in a transparent overlay over footage |
+
+Two more notes from the spike:
+- **Speed:** 180 frames at 1080×1920 in 6.5 s.
+- **Chrome download:** the upgrade downloads a newer headless Chrome, which needs `NODE_EXTRA_CA_CERTS`. The overlay subprocess env (`overlay.py`) must pass it, or the browser must be installed ahead of time.
+
+**Review findings that change the plan.** File references are in the review; the main ones:
+1. **The motion track belongs in the plan.** It becomes a typed `FinishPlan.motion` (flat fields per kit kind, no free-form `props`, each element tied to an `item`). Compile turns it into a frame-based `Timeline.motion` owned by Remotion; Claude still never writes the timeline (creative_intelligence.md).
+2. **Partial re-render would go stale silently.** `rediff` compares only `GLOBAL_KEYS`/`ID_LISTS`, so a motion-only change returns `[]` and the old overlay.mov is kept. `motion` must join `ID_LISTS`, with `start_f`/`end_f` per element. The fix also touches:
+   - `field_owners`;
+   - `build_props`, `types.ts` and `Overlay.tsx`;
+   - `preview.trim`;
+   - `story_edit`;
+   - the licence gate.
+3. **The overlay can't touch footage.** That rules out light leaks on footage, whips, zoom blur or RGB split across a cut, motion blur on footage, background blur or swap, and blurring the speaker under a card. These extend the ffmpeg base (`render.py` transitions and effects already include a screen-blended leak) or a new compositing step. Text behind the speaker supports one window today (`_behind`), and needs N matte windows plus a background mode.
+4. **Sound is mixed in the base render, before the overlay.** Cues must be compiled in Python as sfx `AudioClip`s from the kit kinds' fixed timings. Synthesised cues need asset files and licence rows ("self-generated"). "Music muffled at the turn" needs a new field, since `Ducking` only changes volume.
+5. **Captions always render.** Kinetic type for a line would show the words twice, so a motion element must be able to hide captions over its span. `keyword_swap` belongs in the caption renderer, and it needs the fonts bundled: only Inter and Plus Jakarta Sans ship today.
+6. **QA must learn the motion layer.**
+   - `non_caption_mask` counts motion pixels as caption pixels, so `caption_over_face`, `safe_zone` and contrast misfire.
+   - The motion layer needs its own rendered pass, like the behind layer, with per-element exemptions for purposeful overlaps (`behind_text`, face callouts).
+   - The number check, the proof list and reading speed must read motion text too.
+7. **Lists spanning several lines break the one-item rule.** A list built across lines needs a group element (first and last item), and story edits must rebind or drop it.
+8. **Custom code has no home today.** In `renderer/src` it changes the renderer fingerprint (every project re-renders); in the workspace it isn't bundled or hashed. The finish call is read-only JSON, so it can't write files. It stays last and needs its own ADR.
+9. **Not in the plan:**
+   - **reaction cutaways:** multicam and the Track D L-cut;
+   - **beat-synced montages:** a change to the cut;
+   - **a cost check:** the whole-reel budget is ≤ $2.5 / ≤ 30 min.
+
+**Revised order**, each step judged before the next:
+
+| Step | Work | Exit condition |
+|---|---|---|
+| **P0 proof slice** (1–2 days) | **Motion end to end:** typed `FinishPlan.motion`, compiled to `Timeline.motion`, wired through rediff and every field list above. About 6 kit kinds in the overlay: number tiles, keyword swap, behind text (single window), icon on noun, marker/strike, kinetic stack. Caption hide over spans; motion boxes in the QA masks. **Engine pieces:** sfx cues compiled from kit kinds; the `list-tips` style with reference examples. **The test:** Claude emits motion in the finish pass on 3 gold reels | Owner's blind side-by-side vs version 6 and the reference: would post ≥ 2 of 3; validator pass rate and cost per reel logged |
+| P1 | Remotion upgrade (4.0.543, CA bundle) and the remaining kit (callout line, glass card, big word, tracker, rough-notation set); `keyword-explainer` style; reading/number/proof checks on motion text | ≥ 5 of 6 gold reels render with 0 face/safe-zone overlaps; owner judges |
+| P2 | Base layer: N matte windows, background mode (blur/swap), ffmpeg transitions and effects extended (leak, zoom/RGB whip across cuts) driven by the motion track; music filter field | Owner judges the 6 gold reels again |
+| P3 | Montage beat type (cuts on music beats); reaction cutaways for multicam (Track D L-cut + a reaction element); language from the brief, never auto-detect | One multicam reel and one montage reel judged |
+| P4 | Claude-written custom components: ADR, workspace storage with content hash, sandbox, full overlay re-render on change | Only if P0–P3 leave a gap the owner names |
+
 ## 5. Risks
 
 | Risk | Mitigation |
