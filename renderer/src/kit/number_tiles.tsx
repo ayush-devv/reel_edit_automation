@@ -5,7 +5,7 @@ import React from "react";
 import { fitText } from "@remotion/layout-utils";
 import { Easing, interpolate, spring, useCurrentFrame } from "remotion";
 import { MotionEvent, OverlayProps } from "../types";
-import { FONT, INK, SHADOW, clamp, dockFrames, easeOut, fadeOut, inkOn, px, Rect } from "./common";
+import { FONT, INK, SHADOW, clamp, clearOfFace, dockFrames, easeOut, fadeOut, inkOn, px, Rect } from "./common";
 
 const PILL_H = 64;
 const PILL_TOP = 12; // px below the tracker band's top
@@ -16,7 +16,7 @@ function slots(t: Rect, n: number) {
   return Array.from({ length: n }, (_, i) => ({ x: left + w * (i + 0.5), y: t.top + PILL_TOP + PILL_H / 2, w }));
 }
 
-const Tile: React.FC<{ m: MotionEvent; p: OverlayProps; i: number; band: Rect; slot: { x: number; y: number } }> = ({ m, p, i, band, slot }) => {
+const Tile: React.FC<{ m: MotionEvent; p: OverlayProps; i: number; full: Rect; slot: { x: number; y: number } }> = ({ m, p, i, full, slot }) => {
   const frame = useCurrentFrame();
   const fly = dockFrames(p.fps);
   const at = m.reveal_f[i];
@@ -25,6 +25,7 @@ const Tile: React.FC<{ m: MotionEvent; p: OverlayProps; i: number; band: Rect; s
   const s = spring({ frame: frame - at, fps: p.fps, config: { damping: 13, stiffness: 200, mass: 0.8 } });
   const go = interpolate(frame, [dock, dock + fly], [0, 1], { ...clamp, easing: Easing.in(Easing.cubic) });
   const label = m.items[i] ?? "";
+  const band = clearOfFace(full, p, at, 140);  // rests off the speaker's face, inside its band
   const size = Math.max(28, Math.min(64, fitText({ text: label, withinWidth: band.width - 220, fontFamily: FONT, fontWeight: 800 }).fontSize));
   const h = size * 1.5 + 28;
   const cx = band.left + band.width / 2;
@@ -97,7 +98,7 @@ export const NumberTiles: React.FC<{ m: MotionEvent; p: OverlayProps }> = ({ m, 
   return (
     <>
       {trackerBox ? <Tracker m={m} p={p} t={t} /> : null}
-      {m.items.map((_, i) => (i < m.reveal_f.length ? <Tile key={i} m={m} p={p} i={i} band={band} slot={ss[i]} /> : null))}
+      {m.items.map((_, i) => (i < m.reveal_f.length ? <Tile key={i} m={m} p={p} i={i} full={band} slot={ss[i]} /> : null))}
     </>
   );
 };

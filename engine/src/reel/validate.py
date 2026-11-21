@@ -691,6 +691,7 @@ def validate_graphics(fin, items, order, uid, need_item, in_item, idx, has_logo:
     return issues
 
 
+CENTER_GRAPHICS = {("keyword_card", "center"), ("counter", "center"), ("lottie", "center")}  # graphics drawn near 0.46 H (motion's center band)
 TOP_BAND = {("lower_third", ""), ("lower_third", "bar"), ("lower_third", "tag"), ("emoji_pop", ""), ("emoji_pop", "upper_left"),
             ("emoji_pop", "upper_right"), ("counter", ""), ("counter", "upper"), ("keyword_card", ""), ("keyword_card", "upper"),
             ("cta_card", ""), ("cta_card", "bar"), ("lottie", "upper_left"), ("lottie", "upper_right")}
@@ -868,6 +869,9 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
                 issues.append(Issue("keyword_swap_not_captioned", f"{path}.from_word", f"Word {m.from_word} ('{w.text}') is a filler: captions skip it.",
                                     "Swap a word that is captioned.", "warning"))
             continue  # a caption word: no band, no box
+        if m.hide_caption and kind not in mo.HIDES_CAPTION:
+            issues.append(Issue("motion_hides_captions", f"{path}.hide_caption", f"{kind} does not show the line: hiding the captions under it "
+                                "would leave the speech unread.", f"Set hide_caption false (only {', '.join(sorted(mo.HIDES_CAPTION))} replaces the captions)."))
         if m.color_role and m.color_role not in mo.COLOR_ROLES:
             issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)} or \"\"."))
         if kind == "icon_pop":
@@ -905,7 +909,7 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
         if s2 - s1 < mo.RING_GAP_S * 1e6:
             issues.append(Issue("motion_too_often", f"motion[{n2}]", f"orbit_ring / burst again after {(s2 - s1) / 1e6:.1f} s.",
                                 f"Keep at most one per {mo.RING_GAP_S:.0f} s: it is the reel's big moment."))
-    # the hook title over the opening line, and top-band graphics, own the upper band while they are on screen
+    # the hook title over the opening line owns the upper band; graphics own the band they are placed in
     if fin.hook_title.text.strip() and order:
         first = items[order[0]]
         a, b = by.get(first.word_start), by.get(first.word_end)
@@ -917,13 +921,14 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
                 issues.append(Issue("motion_under_title", f"motion[{n}]", f"{m.kind.value} uses the {'/'.join(sorted(bands & taken))} band while the "
                                     "hook title is on screen.", "Start it after the opening line, use another band, or drop the hook title."))
     for g_n, g in enumerate(fin.graphics):
-        if g.kind.value in WHOLE_REEL_GRAPHICS or not _band(g) or g.item not in items:
+        g_band = "upper" if _band(g) else "center" if (g.kind.value, g.position) in CENTER_GRAPHICS else None
+        if g.kind.value in WHOLE_REEL_GRAPHICS or g_band is None or g.item not in items:
             continue
         g0 = t_us(g.item, g.from_word)
         g1 = max(g0 + GRAPHIC_MIN_US_BY_KIND.get(g.kind.value, GRAPHIC_MIN_US), t_us(g.item, g.to_word, end=True))
         for n, m, s, e, bands in spans:
-            if "upper" in bands and overlap(s, e, g0, g1):
-                issues.append(Issue("motion_graphic_clash", f"motion[{n}]", f"{m.kind.value} and {g.kind.value} (graphics[{g_n}]) share the top band "
+            if g_band in bands and overlap(s, e, g0, g1):
+                issues.append(Issue("motion_graphic_clash", f"motion[{n}]", f"{m.kind.value} and {g.kind.value} (graphics[{g_n}]) share the {g_band} band "
                                     "at the same time.", "Give them different words, or move one to another band."))
     if len(spans) > mo.MOTION_MAX:
         issues.append(Issue("too_much_motion", "motion", f"{len(spans)} motion elements in one reel.",

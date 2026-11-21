@@ -6,13 +6,13 @@ import json
 
 import pytest
 
-from reel import decide, overlay, preview, qa, story_edit, styles
+from reel import config, decide, overlay, preview, qa, story_edit, styles
 from reel import motion as mo
 from reel import timebase as tb
-from reel.compile import compile_timeline, proof_list
+from reel.compile import compile_timeline, proof_list, recolor_accent
 from reel.rediff import changed_elements, changed_ranges
 from reel.schemas.plan import FinishPlan, HookTitle, Motion, MotionBand, MotionKind
-from reel.schemas.timeline import REMOTION_FIELDS, MotionBox, MotionEvent, Timeline, part
+from reel.schemas.timeline import REMOTION_FIELDS, MotionBox, MotionEvent, Timeline, field_owners, part
 from reel.validate import errors, validate_finish, validate_motion, validate_style
 
 from test_overlay import GRAPHICS, _g
@@ -140,6 +140,28 @@ def test_keyword_swap_sets_one_caption_word_face_and_colour():
     assert any(w.get("face") == "script" for p in props["captions"]["pages"] for w in p["words"])
 
 
+def test_timeline_motion_fields_are_owned_by_remotion():
+    owners = field_owners()
+    assert owners["motion[].start_f"] == owners["motion[].boxes[].x"] == owners["captions[].hidden"] == "remotion"
+    assert owners["captions[].pages[].words[].face"] == "remotion"
+
+
+def test_answer_coloured_motion_follows_the_adapted_accent():
+    tl = _tl([STACK, TILES, SWAP, STACK.model_copy(update={"id": "m4", "from_word": 12, "to_word": 13, "color_role": "problem"})])
+    out = recolor_accent(tl, "#00FF00", "#FF7700")
+    assert [m.accent for m in out.motion] == ["#FF7700"] * 3
+    assert [m.color for m in out.motion] == ["#FF7700", "#FF7700", mo.PROBLEM]  # the problem colour stays
+    assert next(w.color for p in out.captions.pages for w in p.words if w.i == 20) == "#FF7700"
+    assert out.captions.hidden == tl.captions.hidden and recolor_accent(_tl(), "#00FF00", "#FF7700") == _tl()
+
+
+def test_the_kit_flies_a_tile_as_long_as_compile_sizes_its_flight_box():
+    from pathlib import Path
+
+    src = (Path(config.REPO_ROOT) / "renderer" / "src" / "kit" / "common.tsx").read_text()
+    assert f"Math.ceil({mo.DOCK_US / 1e6} * fps)" in src
+
+
 def test_other_kinds_compile_to_a_band_box_for_part_b():
     tl = _tl([_m("i1", "icon_pop", "k02", 19, 20, icon="lucide:clock", text="ten"), _m("b1", "burst", "k02", 24, 25, count=8, band=MotionBand.upper)])
     assert [m.kind for m in tl.motion] == ["icon_pop", "burst"]
@@ -248,6 +270,7 @@ def test_a_good_motion_track_validates():
     ([SWAP.model_copy(update={"face": "comic"})], "bad_face"),
     ([SWAP.model_copy(update={"to_word": 21})], "keyword_swap_one_word"),
     ([SWAP.model_copy(update={"color_role": "loud"})], "bad_color_role"),
+    ([TILES.model_copy(update={"hide_caption": True})], "motion_hides_captions"),
     ([_m("m7", "kinetic_stack", "k02", 19, 20, text="20 PERCENT", band=MotionBand.center, hide_caption=True)], "number_mismatch"),
 ])
 def test_validator_rejects(motion, code):
@@ -263,6 +286,9 @@ def test_motion_stays_out_of_the_hook_title_band_and_top_band_graphics():
     late = _m("m5", "kinetic_stack", "k02", 19, 20, text="TEN PERCENT", band=MotionBand.upper, hide_caption=True)
     assert "motion_graphic_clash" in _codes([late], graphics=[_g("g1", "keyword_card", 19, 21, item="k02", text="ten percent", style="pill")])
     assert "motion_graphic_clash" not in _codes([late])
+    centre = _g("g2", "counter", 8, 9, text="{n} trick", value=1, position="center")  # a centred graphic owns the center band
+    assert "motion_graphic_clash" in _codes([STACK], graphics=[centre])
+    assert "motion_graphic_clash" not in _codes([STACK.model_copy(update={"band": MotionBand.lower})], graphics=[centre])
 
 
 def test_motion_text_with_an_unconfirmed_name_is_refused():

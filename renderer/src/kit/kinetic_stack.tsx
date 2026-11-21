@@ -4,7 +4,7 @@ import React from "react";
 import { fitText } from "@remotion/layout-utils";
 import { useCurrentFrame } from "remotion";
 import { MotionEvent, OverlayProps } from "../types";
-import { boxAt, FONT, INK, Slam, fadeOut, px } from "./common";
+import { boxAt, clearOfFace, FONT, INK, Slam, fadeOut, px } from "./common";
 
 const GAP_EM = 0.24;
 
@@ -13,7 +13,7 @@ export const KineticStack: React.FC<{ m: MotionEvent; p: OverlayProps }> = ({ m,
   const b = boxAt(m, frame);
   const words = m.text.split(/\s+/).filter(Boolean).map((w) => w.toUpperCase());
   if (!b || !words.length) return null;
-  const r = px(b, p);
+  const r = clearOfFace(px(b, p), p, m.start_f, 110);  // never on the speaker's face: the free strip of the band
   // room for the spring's overshoot (scale ≤ ~1.05) and the shadow inside the band
   const fit = fitText({ text: words.join(" "), withinWidth: r.width * 0.86, fontFamily: FONT, fontWeight: 900, letterSpacing: "-2px" }).fontSize;
   const size = Math.max(24, Math.min(fit, r.height * 0.58, 150));

@@ -11,6 +11,7 @@ from __future__ import annotations
 KINDS = ("kinetic_stack", "number_tiles", "keyword_swap", "icon_pop", "mark", "orbit_ring", "path_trail", "burst")
 DRAWN = {"kinetic_stack", "number_tiles", "keyword_swap"}  # TODO(part B): icon_pop, mark, orbit_ring, path_trail, burst
 CAPTION_KINDS = {"keyword_swap"}  # lowered into caption word fields, not a MotionEvent
+HIDES_CAPTION = {"kinetic_stack"}  # kinds that show the line itself, so they may hide the captions under them
 STYLES = {"kinetic_stack": {"", "slam"}, "number_tiles": {"", "tracker"}}  # other kinds: "" only until part B
 MARKS = {"highlight", "strike", "underline", "circle", "box"}
 FACES = {"script", "serif", "condensed", "display"}
