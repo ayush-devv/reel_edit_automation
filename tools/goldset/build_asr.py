@@ -151,8 +151,8 @@ def main() -> None:
         gid = f"{chan.lower()}_{sh['id']}"
         d = b.GOLD / gid
         if not (d / "final.mp4").exists():
-            b.download(f"https://www.youtube.com/shorts/{sh['id']}", d / "final.mp4")
-            b.download(f"https://www.youtube.com/watch?v={ep['id']}", d / "raw" / "raw.mp4", (lo, hi))
+            b.download(f"https://www.youtube.com/shorts/{sh['id']}", d / "final.mp4", lang=a.lang)
+            b.download(f"https://www.youtube.com/watch?v={ep['id']}", d / "raw" / "raw.mp4", (lo, hi), lang=a.lang)
         dur = float(sh["duration"] or (sw[-1][1] + 2))
         (d / "brief.json").write_text(json.dumps({
             "project": gid, "language": "hinglish" if a.lang == "hi" else "en", "genre_hint": a.genre,
