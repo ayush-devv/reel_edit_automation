@@ -36,7 +36,7 @@ ROLES = ("land", "scratch", "tick", "note", "whoosh", "turn", "rise", "sparkle")
 ROLE_CATEGORY = {"land": "hit", "scratch": "swipe", "tick": "click", "note": "pop", "whoosh": "whoosh",
                  "turn": "boom", "rise": "riser", "sparkle": "ding"}
 ROLE_USE = {"land": "a slam, stamp or title landing", "scratch": "a strike or marker", "tick": "a tracker step or small reveal",
-            "note": "one tile of a built list; consecutive notes rise", "whoosh": "a dock, wipe or transition",
+            "note": "one tile of a built list (consecutive notes rise)","whoosh": "a dock, wipe or transition",
             "turn": "the mood change", "rise": "into a payoff (builds to its end)", "sparkle": "a final emphasis"}
 
 

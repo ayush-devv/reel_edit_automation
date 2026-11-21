@@ -5633,7 +5633,7 @@
         "role:note",
         "pitch:B5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5699,7 +5699,7 @@
         "role:note",
         "pitch:G5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5801,7 +5801,7 @@
         "role:note",
         "pitch:D5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5830,7 +5830,7 @@
         "role:note",
         "pitch:D6"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5877,7 +5877,7 @@
         "role:note",
         "pitch:C5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5925,7 +5925,7 @@
         "role:note",
         "pitch:E5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -5972,7 +5972,7 @@
         "role:note",
         "pitch:A5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -6020,7 +6020,7 @@
         "role:note",
         "pitch:G5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -6049,7 +6049,7 @@
         "role:note",
         "pitch:A5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
@@ -6078,7 +6078,7 @@
         "role:note",
         "pitch:E5"
       ],
-      "use_for": "one tile of a built list; consecutive notes rise"
+      "use_for": "one tile of a built list (consecutive notes rise)"
     },
     {
       "attribution": "",
