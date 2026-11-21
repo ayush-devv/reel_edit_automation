@@ -155,7 +155,8 @@ def test_validator_refuses_designed_transitions_off_real_cuts():
     lk = lambda after, **kw: Transition(id=f"t{after}", after_item=after, type=TransitionType.light_leak, frames=kw.get("frames", 12),  # noqa: E731
                                         intensity=kw.get("i", 0.7), color=kw.get("color", ""), reason="r")
     assert "fx_not_a_cut" in _codes(validate_finish(_finish(transitions=[lk("k01")]), story, WORDS, IDX))
-    assert "fx_not_a_cut" not in _codes(validate_finish(_finish(transitions=[lk("k02")]), story, WORDS, IDX))
+    assert not [c for c in _codes(validate_finish(_finish(transitions=[lk("k02", frames=20)]), story, WORDS, IDX))
+                if c in ("fx_not_a_cut", "out_of_range", "fx_frames")]  # a 20-frame leak: its own range, not the old 2–15
     bad = _codes(validate_finish(_finish(transitions=[lk("k02", frames=30, i=0.05, color="orange")]), story, WORDS, IDX))
     assert {"fx_frames", "fx_intensity", "bad_color"} <= set(bad)
     # an old whip at the same one-take boundary is not touched by the new rules (cached plans stay valid)

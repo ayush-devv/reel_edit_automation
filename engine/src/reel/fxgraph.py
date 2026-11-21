@@ -17,9 +17,9 @@ from fractions import Fraction
 ZOOM_TAPS = 6  # copies averaged into the radial zoom blur
 ZOOM_SPREAD = 0.045  # scale step between taps at full strength
 ZOOM_PUNCH = 0.22  # extra zoom at the cut at full strength
-FRINGE = 0.018  # red scaled this much more than blue at full strength (radial colour fringes)
+FRINGE = 0.045  # red scaled this much more than blue at full strength (radial colour fringes, as in the reference)
 WHIP_TRAVEL = 1.0  # frame widths the picture travels by the cut at full strength
-LEAK_WARM = ("0xff7a1a", "0xffc23d", "0xff3d6e", "0x2a0a12")
+LEAK_WARM = ("0xffd27a", "0xff8a1e", "0xff4a5e", "0x2a0a12")  # hot amber core, orange, a rose edge, then nothing
 BACKDROP_SIGMA_Q = 9  # gaussian sigma at quarter size (≈ 36 px at full size)
 DIM = 0.42  # luma multiplied by 1 − DIM at full weight
 DESAT = 0.25

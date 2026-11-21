@@ -33,6 +33,7 @@ FEATHER = 0.8  # gaussian sigma of the final edge, px
 DECON_SIGMA = 6  # edge colour decontamination: the person's colour spread outwards from its solid core
 SHADOW = (14, 22, 0.35)  # contact shadow: y offset px, blur sigma, strength
 LIGHT_WRAP = 0.22  # background light bleeding into the person's outer edge
+RAMP_F = 6  # the new background dissolves in over the window's first frames and out over its last (never a hard switch)
 # quality gate per window (on the real frames)
 PERSON_SHARE = (0.04, 0.85)
 EDGE_SHARE_MAX = 0.08
@@ -206,8 +207,9 @@ class Background:
         return bg
 
 
-def composite(rgb: np.ndarray, alpha: np.ndarray, bg: np.ndarray) -> np.ndarray:
-    """Person over background: edge colour decontamination, a soft contact shadow, light wrap."""
+def composite(rgb: np.ndarray, alpha: np.ndarray, bg: np.ndarray, edge: float = 1.0) -> np.ndarray:
+    """Person over background: edge colour decontamination, a soft contact shadow, light wrap (`edge` scales the shadow
+    and wrap while the background dissolves in or out)."""
     import cv2
 
     f = rgb.astype(np.float32)
@@ -220,8 +222,8 @@ def composite(rgb: np.ndarray, alpha: np.ndarray, bg: np.ndarray) -> np.ndarray:
     fg = f * (1 - edge) + np.where(den > 0.02, spread, f) * edge  # the old background's colour never bleeds into the edge
     dy, blur, strength = SHADOW
     sh = cv2.GaussianBlur(np.roll(alpha, dy, axis=0), (0, 0), blur)[..., None]
-    bg = bg * (1 - strength * sh)
-    wrap = cv2.GaussianBlur(bg, (0, 0), 10) * LIGHT_WRAP * a * (1 - cv2.GaussianBlur(alpha, (0, 0), 4)[..., None])
+    bg = bg * (1 - strength * edge * sh)
+    wrap = cv2.GaussianBlur(bg, (0, 0), 10) * LIGHT_WRAP * edge * a * (1 - cv2.GaussianBlur(alpha, (0, 0), 4)[..., None])
     out = fg * a + bg * (1 - a) + wrap
     return np.clip(out, 0, 255).astype(np.uint8)
 
@@ -264,7 +266,10 @@ def window(base: Path, ev, tl, root: Path, out_chunk: Path, matte_out: Path, fac
     enc = _encoder(out_chunk, w, h, fps)
     try:
         for j, (f, a) in enumerate(zip(frames, alphas)):
-            enc.stdin.write(composite(f, a, bg.frame(j, f, a)).tobytes())
+            r = min(1.0, (j + 1) / (RAMP_F + 1), (n - j) / (RAMP_F + 1))
+            r = r * r * (3 - 2 * r)
+            new = bg.frame(j, f, a)
+            enc.stdin.write(composite(f, a, f.astype(np.float32) * (1 - r) + new * r if r < 1 else new, edge=r).tobytes())
     finally:
         enc.stdin.close()
     if enc.wait():
