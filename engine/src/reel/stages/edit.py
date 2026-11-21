@@ -745,6 +745,16 @@ def _composite(ctx: StageContext) -> dict:
     export = ctx.ws.path("export", "reel.mp4")
     export.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out, export)
+    # designed-scene renders (~35–80 MB each) the timeline no longer names: gone once the reel is made; the ones it names
+    # stay (the cache keeps re-runs fast). Housekeeping only: it never fails a good composite.
+    try:
+        from reel import scene_kit
+
+        gone = scene_kit.clean(ctx.ws.root, apply=True, tl=tl)
+        if gone["files"]:
+            meta = meta | {"scenes_cleaned": {"files": len(gone["files"]), "mb": round(gone["bytes"] / 1e6, 1)}}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("scene cleanup after composite failed (%s); nothing else is affected", exc)
     return meta
 
 
