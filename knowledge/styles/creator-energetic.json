@@ -1,7 +1,8 @@
 {
  "name": "creator-energetic",
  "description": "Creator-style register: every beat of the story gets a designed treatment and the picture never sits still for long. Built from the beat-driven test on the gold reel hubermanlab_xmEnK-WWlUY (docs/product/creative-fixes.md §e).",
- "transitions": ["zoom", "blur", "dip_to_black", "whip"],
+ "transitions": ["zoom", "blur", "dip_to_black", "whip", "light_leak", "zoom_blur"],
+ "fx_max": {"light_leak": 2, "whip": 2, "zoom_blur": 1, "backdrop": 2, "cutout": 1},
  "graphic_kinds": ["keyword_card", "text_card", "counter", "callout", "lottie", "lower_third", "cta_card"],
  "punch_in": "instant",
  "punch_in_max_scale": 1.25,
@@ -14,6 +15,7 @@
   "Payoff: the strongest emphasis of the reel: a keyword_card or text_card with the payoff phrase, an eased push-in, and a hold at the end.",
   "No plain stretch: the picture changes (cut, punch-in, b-roll or graphic) at least every 3 s.",
   "B-roll only when its description shows the line's idea: an unrelated cutaway is worse than none. Graphics never cover the face or repeat the caption word for word.",
-  "Use 4–8 graphics, one transition on each section change (into the list, the turn, the payoff), and 2–4 footage effects (hook, turn, payoff)."
+  "Use 4–8 graphics, one transition on each section change (into the list, the turn, the payoff), and 2–4 footage effects (hook, turn, payoff).",
+  "Footage fx on the footage itself: a light_leak (warm, 12–18 frames) into the turn or the payoff, a designed whip (intensity 0.7) into the list; a backdrop blur_dim under the one full-screen card (text_card style clear); at most one cut-out, on the punchline line (gradient or dark background)."
  ]
 }

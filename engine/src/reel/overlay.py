@@ -12,6 +12,7 @@ import math
 import os
 import shutil
 import time
+from fractions import Fraction
 from pathlib import Path
 
 from reel import config, mix, render, tools
@@ -312,7 +313,26 @@ def composite(tl: Timeline, base: Path, overlay: Path, out: Path, *, behind: dic
     before = mix.measure(base)  # loudnorm pass 1 on the finished mix
     n = tb.frame_to_sample(tl.duration_f, fps)  # loudnorm pads its output: keep the exact sample count
     inputs = ["-i", str(base), "-i", str(overlay)]
-    if behind:
+    if isinstance(behind, list):  # P2: several behind-the-speaker windows (the hook title and cut-out texts)
+        windows = sorted(behind, key=lambda w: w["start_f"])
+        video, cur = [], "0:v"
+        for k, w in enumerate(windows):
+            s0, s1 = w["start_f"], w["end_f"]
+            off = f"{s0}*{fps.denominator}/{fps.numerator}/TB"
+            li, mi, bi = 2 + 3 * k, 3 + 3 * k, 4 + 3 * k
+            seek = ["-ss", f"{float((Fraction(s0) - Fraction(1, 2)) / fps):.6f}"] if s0 else []
+            # the person comes from its own seeked input of the base (all-intra: exact): splitting the main stream and
+            # trimming it would hold every frame before a late window in memory
+            inputs += ["-i", str(w["layer"]), "-i", str(w["matte"]), *seek, "-i", str(base)]
+            video += [f"[{li}:v]format=yuva444p10le,setpts=PTS-STARTPTS+{off}[bh{k}]",
+                      f"[{cur}][bh{k}]overlay=0:0:format=auto:alpha=straight:eof_action=pass:repeatlast=0[t{k}a]",
+                      f"[{bi}:v]trim=end_frame={s1 - s0},setpts=PTS-STARTPTS,format=yuva444p10le[bw{k}]",
+                      f"[{mi}:v]format=gray,trim=end_frame={s1 - s0},setpts=PTS-STARTPTS[m{k}]",
+                      f"[bw{k}][m{k}]alphamerge,setpts=PTS-STARTPTS+{off}[person{k}]",
+                      f"[t{k}a][person{k}]overlay=0:0:format=auto:eof_action=pass:repeatlast=0[t{k}b]"]
+            cur = f"t{k}b"
+        video = ";".join(video) + f";[1:v]format=yuva444p10le[ov];[{cur}][ov]overlay=0:0:format=auto:alpha=straight:eof_action=pass,format=yuv420p[v];"
+    elif behind:
         s0, s1 = behind["start_f"], behind["end_f"]
         off = f"{s0}*{fps.denominator}/{fps.numerator}/TB"
         inputs += ["-i", str(behind["layer"]), "-i", str(behind["matte"])]

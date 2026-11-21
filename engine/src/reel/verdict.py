@@ -45,6 +45,9 @@ def run_gates(ws: Workspace, tl: Timeline, story: StoryPlan, brief: brief_mod.Br
     kept_text = " ".join(words[i].text for it in story.items for i in range(it.word_start, it.word_end + 1))
     faces, safe = _faces_props(ws)
     flashes = [(f.at_f - f.frames // 2 - 1, f.at_f + f.frames // 2 + 1) for f in tl.flashes]
+    from reel import fxgraph
+
+    flashes += fxgraph.peak_frames(tl)  # P2: a light leak's bright peak is a designed wash, not a caption-contrast defect
     dips = [(t.at_f - t.frames, t.at_f + t.frames) for t in tl.transitions if t.type.value in ("dip_to_black", "dip_to_white")]
     proof = json.loads(ws.path("qa", "proof_list.json").read_text()) if ws.path("qa", "proof_list.json").exists() else []
     final, base, ov = ws.path("render", "final.mp4"), ws.path("render", "base.mov"), ws.path("render", "overlay.mov")
@@ -55,6 +58,10 @@ def run_gates(ws: Workspace, tl: Timeline, story: StoryPlan, brief: brief_mod.Br
                qa.broll_repeat(fin, project.indexes(ws).broll), _beauty_gate(ws),
                qa.dead_air(tl), qa.reading_speed(tl), qa.face_cut(tl, faces), *qa.caption_pixels(tl, base, ov, faces, safe, flashes),
                *qa.frozen_and_black(tl, final, dips)]
+    if tl.cutouts:  # P2: only reels with cut-outs get the gate (old verdicts unchanged)
+        from reel import cutout
+
+        results.append(cutout.gate_result(ws.path("render")))
     return qa.apply_modes(results)
 
 

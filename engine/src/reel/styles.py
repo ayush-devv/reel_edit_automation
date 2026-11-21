@@ -64,6 +64,9 @@ class Style(BaseModel):
     hook_title: str | None = None  # card | behind | none
     punch_in: str | None = None  # none | instant | ramped
     punch_in_max_scale: float | None = None  # 1.0–2.0
+    # P2 footage fx (docs/product/fx-footage.md) the style allows, with the most per reel: light_leak, zoom_blur, whip
+    # (designed), flash, backdrop, cutout. A new kind absent here is not allowed; {} (the default) = none offered
+    fx_max: dict[str, int] = Field(default_factory=dict)
     # pacing (story pass: guidance in the finish context, a warning at most — the finish plan cannot change the cut)
     max_pause_ms: int | None = None
     cuts_per_min: float | None = None
@@ -124,6 +127,11 @@ class Style(BaseModel):
         bad = [k for k in self.graphic_styles if k not in _kind_names()]
         if bad:
             raise ValueError(f"graphic_styles: unknown kinds {bad}")
+        from reel.fx import FX_KEYS
+
+        bad = [k for k, v in self.fx_max.items() if k not in FX_KEYS or not 0 <= v <= 6]
+        if bad:
+            raise ValueError(f"fx_max: unknown fx or a maximum outside 0–6: {bad}; fx: {', '.join(FX_KEYS)}")
         bad = [f for f in self.locked if f not in LOCKABLE]
         if bad:
             raise ValueError(f"locked: unknown fields {bad}; lockable: {', '.join(LOCKABLE)}")
@@ -259,7 +267,7 @@ def pack_md(style: Style | None, brand=None) -> str:
         return ""
     skip = brand_fixed(brand)
     data = {k: v for k, v in style.model_dump(exclude_none=True).items()
-            if k not in ("name", "description", "locked", "editor_rules") and k not in skip}
+            if k not in ("name", "description", "locked", "editor_rules") and k not in skip and not (k == "fx_max" and not v)}
     if "caption_tokens" in data:
         data["caption_tokens"] = {k: v for k, v in data["caption_tokens"].items() if k not in skip_tokens(brand)}
     locked = [f for f in style.locked if f not in skip]

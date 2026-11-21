@@ -73,6 +73,7 @@ def trim(tl: Timeline, n: int) -> Timeline:
         "effects": cut(tl.effects, "start_f", "end_f"), "titles": cut(tl.titles, "start_f", "end_f"),
         "flashes": [f for f in tl.flashes if f.at_f + f.frames < n], "pips": cut(tl.pips, "start_f", "end_f"),
         "graphics": cut(tl.graphics, "start_f", "end_f"),
+        "backdrops": cut(tl.backdrops, "start_f", "end_f"), "cutouts": cut(tl.cutouts, "start_f", "end_f"),  # P2
         "motion": [m.model_copy(update={"boxes": [b.model_copy(update={"end_f": min(b.end_f, n)}) for b in m.boxes if b.start_f < n]})
                    for m in cut(tl.motion, "start_f", "end_f")]})
 

@@ -30,6 +30,7 @@ PLAIN: dict[str, tuple[str, str]] = {
     "broll_repeat": ("Repeated cutaway", "The same (or a near-identical) b-roll clip appears twice: {detail}."),
     "beauty_strength": ("Beauty pass too strong", "The skin smoothing took too much detail from the face: {detail}."),
     "client_style_drift": ("Unlike this client's reels", "This reel looks different from the ones the client approved: {detail}."),
+    "cutout_matte": ("Cut-out left out", "A speaker cut-out was skipped because its edges weren't clean enough on the real frames: {detail}."),
 }
 
 

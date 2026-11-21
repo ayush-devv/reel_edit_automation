@@ -93,15 +93,18 @@ class Ducking(_Strict):
     regions_f: list[list[int]] = owned("ffmpeg", default_factory=list)  # speech spans [start, end) in output frames
 
 
+def _empty(v) -> bool:
+    return not v
+
+
 class TransitionEvent(_Strict):
     id: str
     at_f: int = owned("ffmpeg")  # output frame of the cut
     type: TransitionType = owned("ffmpeg")
     frames: int = owned("ffmpeg")
-
-
-def _empty(v) -> bool:
-    return not v
+    # P2 designed transitions (left out at their defaults: timelines without them stay byte-identical)
+    intensity: float = owned("ffmpeg", default=0.0, exclude_if=_empty)  # 0 = the classic look of the type
+    color: str = owned("ffmpeg", default="", exclude_if=_empty)  # "#RRGGBB": light-leak tint / zoom-blur bloom
 
 
 class CaptionWord(_Strict):
@@ -160,6 +163,30 @@ class FlashEvent(_Strict):
     id: str
     at_f: int = owned("remotion")  # output frame of the cut; the flash peaks here
     frames: int = owned("remotion")
+    color: str = owned("remotion", default="", exclude_if=_empty)  # "" = white (P2: a colour flash)
+
+
+class BackdropEvent(_Strict):
+    """The base picture under a card or motion element, blurred and/or dimmed while it is on (P2)."""
+
+    id: str  # the graphic's or motion element's id
+    start_f: int = owned("ffmpeg")
+    end_f: int = owned("ffmpeg")
+    mode: str = owned("ffmpeg")  # blur | dim | blur_dim
+    ramp_f: int = owned("ffmpeg")  # eased in over the first ramp_f frames, out over the last
+
+
+class CutoutEvent(_Strict):
+    """A speaker cut-out window (P2, reel.cutout): the person matte from the rendered base over a new background."""
+
+    id: str
+    start_f: int = owned("ffmpeg")
+    end_f: int = owned("ffmpeg")
+    background: str = owned("ffmpeg")  # color | gradient | blur | dark | broll | original
+    color: str = owned("ffmpeg", default="")  # colour / gradient: first colour
+    color2: str = owned("ffmpeg", default="")  # gradient: second colour
+    asset: str = owned("ffmpeg", default="")  # broll: timeline asset id
+    src_in_us: int = owned("ffmpeg", default=0)  # broll: start in the clip
 
 
 class PipEvent(_Strict):
@@ -256,6 +283,8 @@ class Timeline(_Strict):
     effects: list[EffectEvent] = Field(default_factory=list)
     graphics: list[GraphicEvent] = Field(default_factory=list)
     motion: list[MotionEvent] = Field(default_factory=list, exclude_if=_empty)  # left out of the JSON when empty
+    backdrops: list[BackdropEvent] = Field(default_factory=list, exclude_if=_empty)  # P2; left out when empty
+    cutouts: list[CutoutEvent] = Field(default_factory=list, exclude_if=_empty)  # P2; left out when empty
     plan_ref: dict[str, str] = Field(default_factory=dict)  # file hashes of the plans compiled
 
 
@@ -268,14 +297,14 @@ def field_owners(model: type[BaseModel] = Timeline, prefix: str = "") -> dict[st
             out[f"{prefix}{name}"] = extra["owner"]
         ann = f.annotation
         for sub in (VideoClip, AudioClip, Ducking, Grade, TransitionEvent, CaptionTrack, CaptionPage, CaptionWord, TitleEvent, FlashEvent, PipEvent,
-                    EffectEvent, GraphicEvent, MotionEvent, MotionBox, StackMark):
+                    EffectEvent, GraphicEvent, MotionEvent, MotionBox, StackMark, BackdropEvent, CutoutEvent):
             if ann is sub or (getattr(ann, "__args__", None) and sub in ann.__args__):
                 out.update(field_owners(sub, f"{prefix}{name}[]."))
     return out
 
 
 REMOTION_FIELDS = ("captions", "titles", "flashes", "pips", "graphics", "motion")
-FFMPEG_FIELDS = ("assets", "video", "audio", "transitions", "ducking", "grade", "effects")
+FFMPEG_FIELDS = ("assets", "video", "audio", "transitions", "ducking", "grade", "effects", "backdrops", "cutouts")
 
 
 def part(tl: Timeline, fields: tuple[str, ...]) -> dict:

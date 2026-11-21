@@ -255,13 +255,13 @@ def _house_style_fp(ctx: StageContext) -> str | None:
 
 
 def _finish_valid(ctx: StageContext) -> bool:
-    from reel.validate import layout_face_issues, story_seconds, validate_style
+    from reel.validate import perception_issues, story_seconds, validate_style
 
     inp = _inputs(ctx)
     story = project.load_json_model(StoryPlan, ctx.ws.path("plan", "story.json"))
     fin = project.load_json_model(FinishPlan, ctx.ws.path("plan", "finish.json"))
     issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
-    issues += layout_face_issues(ctx.ws, fin, story, inp.words)
+    issues += perception_issues(ctx.ws, fin, story, inp.words)
     if inp.style is not None:  # a cached plan must also meet locks added to the house style since it was made
         issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
     return not errors(issues)
@@ -291,7 +291,7 @@ def _compile_hash(ctx: StageContext) -> str:
                                                  "broll/index.json", "perception/vad.json", "perception/scenes.json",
                                                  "perception/faces.json", "perception/speakers.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
-                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion"), "v": VERSION}
+                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion", "fx"), "v": VERSION}
                        | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx))
 
 
@@ -437,11 +437,9 @@ def _code_fp(*modules: str) -> str:
 
 def _render_code_fp() -> str:
     """The base render's own code: a change to the renderer, mix or colour re-renders."""
-    from reel import color
+    from reel import color, framing, fx, fxgraph
 
-    from reel import framing
-
-    return hash_inputs([file_fingerprint(Path(m.__file__)) for m in (render, mix, color, framing)])
+    return hash_inputs([file_fingerprint(Path(m.__file__)) for m in (render, mix, color, framing, fxgraph, fx)])
 
 
 def _render_hash(ctx: StageContext) -> str:
@@ -452,8 +450,17 @@ def _render_hash(ctx: StageContext) -> str:
                         "code": _render_code_fp(),
                         "broll": _fp(ctx, "broll/index.json"),
                         "voice": [_fp(ctx, "perception/voice_enhance.json"), *(_fp(ctx, str(p.relative_to(ctx.ws.root))) for p, _g in enhanced_voice(ctx).values())],
-                        "mezz": _mezz_fps(ctx), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx),
+                        "mezz": _mezz_fps(ctx), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx), **_cutout_key(_timeline(ctx)),
                         **({"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {})})  # 3c.1; off: old hashes unchanged
+
+
+def _cutout_key(tl: Timeline) -> dict:
+    """P2 speaker cut-outs: their pass's code and matte model join the hashes only when the reel has one (old hashes unchanged)."""
+    if not tl.cutouts:
+        return {}
+    from reel import cutout, matte, matte_models
+
+    return {"cutout": hash_inputs([file_fingerprint(Path(m.__file__)) for m in (cutout, matte_models, matte)] + [matte_models.fingerprint()])}
 
 
 def enhanced_voice(ctx: StageContext) -> dict[str, tuple[Path, float]]:
@@ -513,7 +520,7 @@ def _video_fp(ctx: StageContext, tl: Timeline) -> str:
     beauty = {"beauty": _beauty_code()} if _beauty_mode(ctx) != "off" else {}  # off: old fingerprints unchanged
     return hash_inputs({**beauty, "timeline": d, "faces": _fp(ctx, "perception/faces.json"), "scenes": _fp(ctx, "perception/scenes.json"),
                         "speakers": _fp(ctx, "perception/speakers.json"), "broll": _fp(ctx, "broll/index.json"), "mezz": _mezz_fps(ctx),
-                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx)})
+                        "code": _render_code_fp(), "v": VERSION, "crf": render.CRF, **_deblock_key(ctx), **_cutout_key(tl)})
 
 
 def _beauty_code() -> str:
@@ -567,6 +574,13 @@ def _render(ctx: StageContext) -> dict:
         luts, measured = clip_luts(ctx, tl)
         meta = render.render_base(tl, ctx.ws.root, base, luts=luts, **common) | {"audio_only": False}
         atomic_write_json(ctx.ws.path("render", "base.grade.json"), measured)
+        if tl.cutouts:  # P2: speaker cut-outs, a pass on the rendered picture (the matte needs its frames)
+            from reel import cutout
+
+            spans = overlay.build_props(tl, ctx.ws.root, _faces(ctx), None, _read_json(ctx, "perception", "scenes.json"), _speakers(ctx))["faces"]
+            meta["cutouts"] = cutout.apply(tl, base, ctx.ws.root, face_spans=spans)
+        else:
+            ctx.ws.path("render", "cutout.json").unlink(missing_ok=True)
         if _beauty_mode(ctx) == "light":  # 3c.1: on the rendered picture, so it follows every cut and crop
             from reel import beauty
 
@@ -586,28 +600,56 @@ def _overlay_hash(ctx: StageContext) -> str:
     # split screens move the face spans and the caption line: their clips join the hash (absent when nothing is stacked)
     stacked = {c.id: c.layout for c in _timeline(ctx).video if c.layout}
     return hash_inputs({**({"layouts": stacked} if stacked else {}),
-                        "timeline": part(_timeline(ctx), REMOTION_FIELDS), "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) else None,
+                        "timeline": part(_timeline(ctx), REMOTION_FIELDS),
+                        "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) or _cutout_titles(_timeline(ctx)) else None,
                         "scenes": _fp(ctx, "perception/scenes.json"), "code": _code_fp("overlay", "framing", "render"), "faces": _fp(ctx, "perception/faces.json"),
                         "ocr": _fp(ctx, "perception/ocr.json"), "speakers": _fp(ctx, "perception/speakers.json"),
                         "renderer": overlay.renderer_fingerprint(), "v": VERSION})
 
 
 def _behind(tl: Timeline):
-    return next((t for t in tl.titles if t.layer == "behind"), None)
+    """The hook title behind the speaker (the single legacy window: behind.mov + matte.mkv)."""
+    return next((t for t in tl.titles if t.layer == "behind" and t.role != "cutout"), None)
+
+
+def _cutout_titles(tl: Timeline) -> list:
+    """P2: words behind the speaker in a cut-out window (behind_<id>.mov over the cut-out's own matte)."""
+    return [t for t in tl.titles if t.layer == "behind" and t.role == "cutout"]
+
+
+def behind_windows(path, tl: Timeline) -> list[dict] | dict | None:
+    """What overlay.composite lays behind the speaker: the hook title alone (a dict, the legacy path) or a list of windows
+    with the cut-out texts. A cut-out text whose cut-out was refused (no matte) is left out. `path(*parts)` → a file."""
+    t = _behind(tl)
+    hook = {"layer": path("render", "behind.mov"), "matte": path("render", "matte.mkv"), "start_f": t.start_f, "end_f": t.end_f} if t else None
+    extra = [{"layer": path("render", f"behind_{c.id}.mov"), "matte": path("render", "mattes", f"{c.id.removeprefix('cutout_')}.mkv"),
+              "start_f": c.start_f, "end_f": c.end_f} for c in _cutout_titles(tl)]
+    extra = [w for w in extra if w["matte"].exists() and w["layer"].exists()]
+    if not extra:
+        return hook
+    return ([hook] if hook else []) + extra
 
 
 def _overlay(ctx: StageContext) -> dict:
     tl = _timeline(ctx)
     t = _behind(tl)
     behind_meta = {}
+    if t or _cutout_titles(tl):
+        props = overlay.build_props(tl, ctx.ws.root, _faces(ctx), _read_json(ctx, "perception", "ocr.json"), _read_json(ctx, "perception", "scenes.json"),
+                                    _speakers(ctx)) | {"layer": "behind"}
     if t:  # text behind the subject: its own layer for the title window + a person matte from the base render
         from reel import matte
 
-        props = overlay.build_props(tl, ctx.ws.root, _faces(ctx), _read_json(ctx, "perception", "ocr.json"), _read_json(ctx, "perception", "scenes.json"),
-                                    _speakers(ctx)) | {"layer": "behind"}
         overlay.render_overlay(props, ctx.ws.path("render", "behind.mov"), public_dir=ctx.ws.root, frames=(t.start_f, t.end_f - 1))
         behind_meta = matte.make_matte(ctx.ws.path("render", "base.mov"), t.start_f, t.end_f, ctx.ws.path("render", "matte.mkv"),
                                        (tl.width, tl.height), tl.fps)
+    for c in _cutout_titles(tl):  # P2: one behind layer per cut-out text; the cut-out pass made its matte
+        if ctx.ws.path("render", "mattes", f"{c.id.removeprefix('cutout_')}.mkv").exists():
+            overlay.render_overlay(props, ctx.ws.path("render", f"behind_{c.id}.mov"), public_dir=ctx.ws.root, frames=(c.start_f, c.end_f - 1))
+            behind_meta = behind_meta | {c.id: "rendered"}
+        else:
+            ctx.ws.path("render", f"behind_{c.id}.mov").unlink(missing_ok=True)
+            behind_meta = behind_meta | {c.id: "skipped: the cut-out's matte was refused"}
     props = overlay.build_props(tl, ctx.ws.root, _faces(ctx), _read_json(ctx, "perception", "ocr.json"), _read_json(ctx, "perception", "scenes.json"),
                                 _speakers(ctx))
     meta = render_overlay_partial(ctx, tl, props)
@@ -669,17 +711,18 @@ OVERLAY = Stage(name="overlay", input_hash=_overlay_hash, outputs=lambda ctx: [c
 
 
 def _composite_hash(ctx: StageContext) -> str:
+    extra = {c.id: [_fp(ctx, f"render/behind_{c.id}.mov"), _fp(ctx, f"render/mattes/{c.id.removeprefix('cutout_')}.mkv")]
+             for c in _cutout_titles(_timeline(ctx))}
     return hash_inputs({"base": _fp(ctx, "render/base.mov"), "overlay": _fp(ctx, "render/overlay.mov"), "behind": _fp(ctx, "render/behind.mov"),
                         "matte": _fp(ctx, "render/matte.mkv"), "code": _code_fp("overlay", "mix"), "v": VERSION, "crf": render.CRF,
-                        "vbv": [render.MAXRATE, render.BUFSIZE]})
+                        "vbv": [render.MAXRATE, render.BUFSIZE],
+                        **({"behind_cutouts": extra} if extra else {})})
 
 
 def _composite(ctx: StageContext) -> dict:
     out = ctx.ws.path("render", "final.mp4")
     tl = _timeline(ctx)
-    t = _behind(tl)
-    behind = ({"layer": ctx.ws.path("render", "behind.mov"), "matte": ctx.ws.path("render", "matte.mkv"), "start_f": t.start_f, "end_f": t.end_f}
-              if t else None)
+    behind = behind_windows(ctx.ws.path, tl)
     meta = overlay.composite(tl, ctx.ws.path("render", "base.mov"), ctx.ws.path("render", "overlay.mov"), out, behind=behind)
     export = ctx.ws.path("export", "reel.mp4")
     export.parent.mkdir(parents=True, exist_ok=True)

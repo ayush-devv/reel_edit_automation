@@ -230,3 +230,13 @@ sources:
   # info.json, retrieved 2026-11-21). Lucide's notice also carries the MIT terms of the icons derived from Feather (Cole Bemis).
   "Lucide icons": {licence: isc, notice: lucide-LICENSE.txt}  # @iconify-json/lucide, github.com/lucide-icons/lucide
   "Phosphor icons": {licence: mit, notice: phosphor-LICENSE.txt}  # @iconify-json/ph, github.com/phosphor-icons/core
+  # Person-matte models (never shipped in a deliverable; their output is pixels of the client's own footage).
+  # P2 speaker cut-outs (reel.matte_models): MODNet, code and weights Apache-2.0 (github.com/ZHKKKe/MODNet LICENSE,
+  # retrieved 2026-11-21; covers "code, models, and demos"), ONNX export huggingface.co/Xenova/modnet onnx/model.onnx
+  # (Apache-2.0 on the model card), sha256 07c308cf…584df9, fetched into the model cache on first use.
+  "MODNet (ZHKKKe), ONNX by Xenova": {licence: apache-2.0, notice: modnet-LICENSE.txt}
+  # Hook title behind the speaker (reel.matte): MediaPipe selfie segmenter, Apache-2.0 (model card per the
+  # litert-community mirror on Hugging Face; Google's own page carries no licence text).
+  "MediaPipe selfie segmenter (Google)": {licence: apache-2.0, notice: voxcpm-LICENSE.txt}
+  # Evaluated for P2, NOT used: BiRefNet-lite (MIT; too slow on this Mac's CPU), Robust Video Matting (GPL-3.0: never
+  # bundled), MatAnyone (non-commercial: never used). docs/product/fx-footage.md §7.

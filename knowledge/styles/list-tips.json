@@ -1,7 +1,8 @@
 {
  "name": "list-tips",
  "description": "A spoken numbered list ('three ways to…') shown, not just captioned: the list is the visual system (tiles that dock into a tracker), each section's key words are built on screen, the key word changes typeface, icons pop on the nouns, marks land the jokes and contrasts, and every sound comes from a visible move. Distilled from the decoded reference reels (cyberrshavkat for the list grammar; marcel_grauu and david23garci for the keyword ideas): teach the mapping, not a layout to copy. Needs the transcript only.",
- "transitions": ["whip", "zoom"],
+ "transitions": ["whip", "zoom", "light_leak", "zoom_blur"],
+ "fx_max": {"whip": 2, "zoom_blur": 1, "light_leak": 1, "backdrop": 2, "cutout": 1},
  "graphic_kinds": ["cta_card", "kinetic_stack", "number_tiles", "keyword_swap", "icon_pop", "mark", "orbit_ring", "path_trail", "burst"],
  "graphic_styles": {"number_tiles": "tracker"},
  "sound_mood": "energetic",
@@ -19,6 +20,7 @@
   "At most one designed accent (orbit_ring, path_trail or burst) per 10 s, 1–2 per reel: orbit_ring when a line names several tools or things that belong together, path_trail for a before → after line, burst on a result or the payoff.",
   "Sound comes from the motion (the engine adds a cue for each move, energetic palette): don't add SFX for motion elements. Editor SFX only on a cut or an event nothing on screen moves for.",
   "Leave plain beats: at least one line in each section with captions only, and never two motion elements on one line (a mark on a stack's word is part of the stack).",
+  "Footage fx: a designed whip (intensity 0.7, 8 frames) into the first point and a zoom_blur or light_leak into the payoff; a backdrop blur_dim under the number_tiles while they first build (≤ 4 s); at most one cut-out (dark background) on the payoff line.",
   "Said → shown: 'Here's three ways to become a better editor' → a kinetic_stack 'THREE WAYS' built on 'three' … 'ways', color_role answer (WAYS in the answer colour); the number_tiles group starts at 'Number one'; the swaps go on the points' unstacked lines.",
   "Said → shown: 'to become a kick-ass video editor' → a mark (strike, problem) on 'kick-ass' as it is said: the joke lands on the word.",
   "Said → shown: 'you need to be using keyboard shortcuts' → an icon_pop lucide:keyboard on 'keyboard', label 'shortcuts'.",

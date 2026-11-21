@@ -379,9 +379,9 @@ def render(project: Workspace, tl, pages: list[dict], lang: str, base: Path, out
                                 rj("perception", "scenes.json"), rj("perception", "speakers.json"))
     ov = out_dir / "overlay.mov"
     meta = overlay.render_overlay(props, ov, public_dir=project.root)
-    behind = next((t for t in tl.titles if t.layer == "behind"), None)
-    bh = ({"layer": project.path("render", "behind.mov"), "matte": project.path("render", "matte.mkv"), "start_f": behind.start_f,
-           "end_f": behind.end_f} if behind else None)
+    from reel.stages.edit import behind_windows
+
+    bh = behind_windows(project.path, tl)  # the hook title, plus any P2 cut-out texts behind the speaker
     final = out_dir / f"reel_{lang}.mp4"
     meta |= overlay.composite(tl_dub, base, ov, final, behind=bh)
     return meta

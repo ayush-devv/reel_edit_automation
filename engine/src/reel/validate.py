@@ -174,7 +174,7 @@ GRAPHIC_STYLES = {
     "lower_third": ({"", "bar", "tag"}, {""}),
     "callout": ({"", "circle", "box", "underline", "arrow"}, {"", "face", "point"}),
     "counter": ({""}, {"", "upper", "center"}),
-    "text_card": ({"", "dark", "light", "color"}, {""}),
+    "text_card": ({"", "dark", "light", "color", "clear"}, {""}),  # clear (P2): no plate, over a backdrop
     "cta_card": ({"", "bar", "card"}, {""}),
     "progress_bar": ({""}, {""}),
     "logo_watermark": ({""}, {"", "top_left", "top_right"}),
@@ -261,7 +261,10 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
         uid(f"{path}.id", t.id)
         if need_item(f"{path}.after_item", t.after_item) and t.after_item == order[-1]:
             issues.append(Issue("transition_after_last", f"{path}.after_item", "There is no cut after the last item.", "Attach it to an earlier item."))
-        _range_check(issues, f"{path}.frames", t.frames, 2, 15, "Transition length")
+        from reel.fx import designed
+
+        if not designed(t):  # designed transitions have their own ranges (validate_fx)
+            _range_check(issues, f"{path}.frames", t.frames, 2, 15, "Transition length")
 
     cap = fin.captions
     fam = idx.caption_families.get(cap.family)
@@ -341,6 +344,7 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
     issues += validate_graphics(fin, items, order, uid, need_item, in_item, idx)
     issues += validate_motion(fin, story, words, uid)
     issues += validate_layouts(fin, story)  # structure only; the two-face rule needs perception (validate_layout_faces)
+    issues += validate_fx(fin, story, words, idx, uid)  # P2 footage fx; the one-face rule for cut-outs needs perception
     issues += number_issues(fin, story, words)
 
     for n, b in enumerate(fin.broll):
@@ -394,11 +398,220 @@ def validate_layouts(fin: FinishPlan, story: StoryPlan) -> list[Issue]:
         k = order.index(lay.item)
         touching = {lay.item} | ({order[k - 1]} if k > 0 else set())  # the cut into the item and the cut out of it
         for j, t in enumerate(fin.transitions):
-            if t.type.value == "zoom" and t.after_item in touching:
+            if t.type.value in ("zoom", "zoom_blur") and t.after_item in touching:
                 issues.append(Issue("stack_zoom_transition", f"transitions[{j}].type",
                                     f"A zoom transition at the cut after {t.after_item} touches split-screen item {lay.item}.",
                                     "Use a hard cut or another transition type (blur, whip, dip) there."))
     return issues
+
+
+# ------------------------------------------------------------------ P2 footage fx (docs/product/fx-footage.md §5; reel.fx)
+
+
+def joins_into_one_take(a, b, fin: FinishPlan, words: WordTable, max_pause_ms: int) -> bool:
+    """compile.continuous_join's rule from the plans alone: item b picks up the same clip at the very next word, with no
+    speed change or freeze on either and a pause no longer than the story's limit, so the two play as one take (no cut)."""
+    if a.clip != b.clip:
+        return False
+    retimed = {s.item for s in fin.speeds} | {h.item for h in fin.holds}
+    if a.id in retimed or b.id in retimed:
+        return False
+    cw = words.clip_words(a.clip)
+    pos = {w.i: k for k, w in enumerate(cw)}
+    if a.word_end not in pos or b.word_start not in pos or pos[b.word_start] != pos[a.word_end] + 1:
+        return False
+    gap = cw[pos[b.word_start]].start_us - cw[pos[a.word_end]].end_us
+    return not (max_pause_ms and gap > max_pause_ms * 1000)
+
+
+def validate_fx(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: Indexes, uid=None) -> list[Issue]:
+    """Designed transitions, backdrops and cut-outs. Rules apply only to the new kinds and fields: a plan written before
+    P2 gets no new issue (else every cached plan would re-run the paid finish pass)."""
+    from reel import fx
+
+    issues: list[Issue] = []
+    items = {it.id: it for it in story.items}
+    order = [it.id for it in story.items]
+    by = words.by_index()
+    pos = _out_us(story, words)
+
+    def t_us(item_id: str, w: int, end: bool = False) -> int:
+        start, src0 = pos.get(item_id, (0, 0))
+        word = by.get(w)
+        return start + (((word.end_us if end else word.start_us) - src0) if word else 0)
+
+    def span_us(item_id: str, a: int, b: int) -> tuple[int, int]:
+        return t_us(item_id, a), t_us(item_id, b, end=True)
+
+    full_broll = [b for b in fin.broll if b.mode != "pip" and b.item in items]
+    counts: dict[str, int] = {}
+    at: list[tuple[int, int]] = []  # (output µs of the cut, index) of designed transitions
+    for n, t in enumerate(fin.transitions):
+        path, kind = f"transitions[{n}]", t.type.value
+        if t.color and not fx.HEX.match(t.color):
+            issues.append(Issue("bad_color", f"{path}.color", f"Colour '{t.color}' is not #RRGGBB.", 'Use a hex colour like "#FF7A1A", or "".'))
+        if t.color and kind not in ("light_leak", "zoom_blur", "flash"):
+            issues.append(Issue("color_unused", f"{path}.color", f"{kind} has no colour.", 'Set color to "".'))
+        if not fx.designed(t):
+            if t.intensity and kind not in fx.FRAMES:
+                issues.append(Issue("intensity_unused", f"{path}.intensity", f"{kind} has no intensity.", "Set intensity to 0."))
+            continue
+        lo, hi = fx.FRAMES[kind]
+        if not lo <= t.frames <= hi:
+            issues.append(Issue("fx_frames", f"{path}.frames", f"A {kind} lasts {lo}–{hi} frames; this one is {t.frames}.", f"Set frames between {lo} and {hi}."))
+        if not fx.INTENSITY[0] <= t.intensity <= fx.INTENSITY[1]:
+            issues.append(Issue("fx_intensity", f"{path}.intensity", f"{kind} intensity {t.intensity} is outside {fx.INTENSITY[0]}–{fx.INTENSITY[1]}.",
+                                "Use 0.5–0.8 for a clear accent, 1 for the strongest."))
+        counts[kind] = counts.get(kind, 0) + 1
+        a = items.get(t.after_item)
+        if a is None or t.after_item == order[-1]:
+            continue  # validate_finish reports these
+        b = items[order[order.index(t.after_item) + 1]]
+        if joins_into_one_take(a, b, fin, words, story.max_pause_ms):
+            issues.append(Issue("fx_not_a_cut", f"{path}.after_item", f"{t.after_item} and {b.id} play as one continuous take (the next line picks up "
+                                f"at the very next word): there is no picture cut for a {kind}.", "Move it to a real cut (a jump in the source or another clip), or remove it."))
+        for br in full_broll:
+            if (br.item == a.id and br.to_word == a.word_end) or (br.item == b.id and br.from_word == b.word_start):
+                issues.append(Issue("fx_under_broll", f"{path}.after_item", f"Full-frame b-roll {br.id} covers the cut after {t.after_item}.",
+                                    "Move the transition to another cut, or end the b-roll a word earlier / start it a word later."))
+        at.append((t_us(a.id, a.word_end, end=True), n))
+    for kind, c in counts.items():
+        if c > fx.CAPS.get(kind, fx.DESIGNED_MAX):
+            issues.append(Issue("too_many_fx", "transitions", f"{c} {kind} transitions in one reel (at most {fx.CAPS[kind]}).",
+                                "Keep the strongest; a designed transition loses its punch when it repeats."))
+    if len(at) > fx.DESIGNED_MAX:
+        issues.append(Issue("too_many_fx", "transitions", f"{len(at)} designed transitions (at most {fx.DESIGNED_MAX}).", "Keep them for section changes."))
+    at.sort()
+    for (t0, _n0), (t1, n1) in zip(at, at[1:]):
+        if t1 - t0 < fx.MIN_GAP_US:
+            issues.append(Issue("fx_too_close", f"transitions[{n1}]", f"Two designed transitions {(t1 - t0) / 1e6:.1f} s apart.",
+                                f"Keep them ≥ {fx.MIN_GAP_US / 1e6:.0f} s apart: use a hard cut for one of them."))
+
+    # ---- backdrops under cards
+    bd_spans: list[tuple[int, int, str]] = []
+    for lst, name in ((fin.graphics, "graphics"), (fin.motion, "motion")):
+        for n, el in enumerate(lst):
+            kind, path = el.kind.value, f"{name}[{n}]"
+            if name == "graphics" and kind == "text_card" and el.style == "clear" and el.backdrop.value == "none":
+                issues.append(Issue("clear_needs_backdrop", f"{path}.backdrop", "A clear text_card has no plate: the words need the footage behind them quietened.",
+                                    "Set backdrop to blur_dim (or dim), or use style dark / light / color."))
+            if el.backdrop.value == "none":
+                continue
+            if kind not in fx.BACKDROP_KINDS:
+                issues.append(Issue("backdrop_kind", f"{path}.backdrop", f"{kind} can't have a backdrop.", f"Set backdrop to none; backdrops go under {', '.join(sorted(fx.BACKDROP_KINDS))}."))
+                continue
+            if name == "graphics" and kind == "text_card" and el.style in ("", "dark", "light", "color"):
+                issues.append(Issue("backdrop_hidden", f"{path}.backdrop", "This text_card paints an opaque plate: the backdrop under it would never show.",
+                                    "Use text_card style clear with the backdrop, or set backdrop to none.", "warning"))
+            item_id = el.item
+            end_item = getattr(el, "to_item", "") or item_id  # a motion group ends in its last line
+            if item_id in items and end_item in items:
+                s, e = t_us(item_id, el.from_word), t_us(end_item, el.to_word, end=True)
+                if e - s > fx.BACKDROP_MAX_US:
+                    issues.append(Issue("backdrop_too_long", f"{path}.backdrop", f"The footage would stay blurred/dimmed for {(e - s) / 1e6:.1f} s.",
+                                        f"Keep a backdrop ≤ {fx.BACKDROP_MAX_US / 1e6:.0f} s: viewers lose the speaker."))
+                bd_spans.append((s, e, path))
+    if len(bd_spans) > fx.CAPS["backdrop"]:
+        issues.append(Issue("too_many_fx", "graphics", f"{len(bd_spans)} backdrops in one reel (at most {fx.CAPS['backdrop']}).", "Keep them for the main cards."))
+
+    # ---- speaker cut-outs
+    co_spans: list[tuple[int, int, str]] = []
+    stacked = {lay.item for lay in fin.layouts}
+    for n, c in enumerate(fin.cutouts):
+        path = f"cutouts[{n}]"
+        if uid is not None:
+            uid(f"{path}.id", c.id)
+        if c.item not in items:
+            issues.append(Issue("unknown_item", f"{path}.item", f"Story item '{c.item}' does not exist.", f"Use one of {order}."))
+            continue
+        it = items[c.item]
+        for f, w in (("from_word", c.from_word), ("to_word", c.to_word)):
+            if not it.word_start <= w <= it.word_end:
+                issues.append(Issue("word_outside_item", f"{path}.{f}", f"Word {w} is outside item {c.item} ({it.word_start}–{it.word_end}).",
+                                    f"Pick a word between {it.word_start} and {it.word_end}."))
+        if c.from_word > c.to_word:
+            issues.append(Issue("reversed_range", path, "from_word is after to_word.", "Swap them."))
+            continue
+        s, e = span_us(c.item, c.from_word, c.to_word)
+        if not fx.CUTOUT_MIN_US <= e - s <= fx.CUTOUT_MAX_US:
+            issues.append(Issue("cutout_length", path, f"The cut-out spans {(e - s) / 1e6:.1f} s.",
+                                f"Cover {fx.CUTOUT_MIN_US / 1e6:.0f}–{fx.CUTOUT_MAX_US / 1e6:.0f} s of one line (a phrase, not the whole reel)."))
+        if s < fx.HOOK_CLEAR_US:
+            issues.append(Issue("cutout_in_hook", path, "The cut-out starts in the reel's first second.",
+                                "Let the viewer see the real speaker first: start it later in the hook line, or on a later line."))
+        from reel.compile import TITLE_MAX_US
+
+        if fin.hook_title.style == "behind" and fin.hook_title.text.strip() and s < TITLE_MAX_US:
+            issues.append(Issue("cutout_under_behind_title", path, "The cut-out overlaps the hook title behind the speaker (the opening "
+                                f"{TITLE_MAX_US / 1e6:.0f} s): two behind-the-speaker layers would stack on the same frames.",
+                                "Start the cut-out after the hook title, or give the words to the cut-out's `text` and use a card hook title."))
+        if c.item in stacked:
+            issues.append(Issue("cutout_on_stack", f"{path}.item", f"Item {c.item} is a split screen.", "Remove the cut-out or the stack layout."))
+        bg = c.background.value
+        if bg == "broll":
+            if c.asset not in idx.broll:
+                issues.append(Issue("unknown_broll", f"{path}.asset", f"B-roll '{c.asset}' is not in this reel's menu.", "Pick an id from the b-roll menu, or another background."))
+            else:
+                issues += _refused(idx, c.asset, f"{path}.asset", "B-roll")
+        elif c.asset:
+            issues.append(Issue("asset_unused", f"{path}.asset", f"A {bg} background takes no asset.", 'Set asset to "".'))
+        if c.color and not fx.HEX.match(c.color):
+            issues.append(Issue("bad_color", f"{path}.color", f"Colour '{c.color}' is not #RRGGBB.", 'Use a hex colour, or "" for the style accent.'))
+        text = c.text.strip()
+        if len(text.split()) > fx.CUTOUT_TEXT_WORDS or len(text) > fx.CUTOUT_TEXT_CHARS:
+            issues.append(Issue("cutout_text_too_long", f"{path}.text", f"'{text}' is too long to sit behind the head.",
+                                f"Use ≤ {fx.CUTOUT_TEXT_WORDS} words, ≤ {fx.CUTOUT_TEXT_CHARS} characters."))
+        if bg == "original" and not text:
+            issues.append(Issue("cutout_does_nothing", path, "An original background with no text changes nothing.", "Give it words behind the speaker, or another background."))
+        for k, ef in enumerate(fin.effects):
+            if ef.item == c.item and ef.from_word <= c.to_word and c.from_word <= ef.to_word:
+                issues.append(Issue("cutout_overlap", path, f"Effect {ef.id} plays during the cut-out.", "Move the effect or the cut-out: the matte must see the plain shot."))
+        for br in full_broll:
+            if br.item == c.item and br.from_word <= c.to_word and c.from_word <= br.to_word:
+                issues.append(Issue("cutout_overlap", path, f"Full-frame b-roll {br.id} covers the cut-out.", "Move one of them."))
+        for bs, be, bpath in bd_spans:
+            if bs < e and s < be:
+                issues.append(Issue("cutout_overlap", path, f"The backdrop of {bpath} blurs the footage during the cut-out.", "Move one of them."))
+        for cs, ce, cpath in co_spans:
+            if cs < e and s < ce:
+                issues.append(Issue("cutout_overlap", path, f"It overlaps {cpath}.", "Merge them into one cut-out or move one."))
+        co_spans.append((s, e, path))
+    if len(fin.cutouts) > fx.CAPS["cutout"]:
+        issues.append(Issue("too_many_fx", "cutouts", f"{len(fin.cutouts)} cut-outs in one reel (at most {fx.CAPS['cutout']}).", "Keep one or two strong moments."))
+    return issues
+
+
+def cutout_face_issues(ws, fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
+    """A cut-out needs exactly one person on screen through its span (perception/faces.json): with two people the
+    segmenter cuts out both, with none it has nothing to cut. Nothing to read when the plan has no cut-outs."""
+    if not fin.cutouts:
+        return []
+    from reel import fx
+
+    faces = _perception(ws, "faces.json") or {}
+    items = {it.id: it for it in story.items}
+    by = words.by_index()
+    issues = []
+    drop = "Use a backdrop (dim) on this line instead, or pick a line where one speaker is clearly on screen."
+    for n, c in enumerate(fin.cutouts):
+        it, a, b = items.get(c.item), by.get(c.from_word), by.get(c.to_word)
+        if it is None or a is None or b is None:
+            continue
+        window = [s for s in (faces.get(it.clip) or {}).get("samples", []) if a.start_us <= s["t_us"] <= b.end_us]
+        if len(window) < 2:
+            issues.append(Issue("cutout_no_face_data", f"cutouts[{n}]", f"Item {c.item} has {len(window)} face sample(s) over the cut-out: too few "
+                                "to check that one person is on screen.", drop))
+            continue
+        one = sum(1 for s in window if len(s.get("faces") or []) == 1) / len(window)
+        if one < fx.CUTOUT_ONE_FACE_SHARE:
+            issues.append(Issue("cutout_needs_one_person", f"cutouts[{n}]", f"Exactly one face in only {one:.0%} of the samples over the cut-out "
+                                f"(needs {fx.CUTOUT_ONE_FACE_SHARE:.0%}): the matte would cut out several people, or nobody.", drop))
+    return issues
+
+
+def perception_issues(ws, fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
+    """Every check that needs the workspace's perception: split screens and cut-outs."""
+    return layout_face_issues(ws, fin, story, words) + cutout_face_issues(ws, fin, story, words)
 
 
 def validate_layout_faces(fin: FinishPlan, story: StoryPlan, words: WordTable, faces: dict | None, speakers: dict | None = None) -> list[Issue]:
@@ -1038,6 +1251,41 @@ def story_seconds(story: StoryPlan, words: WordTable) -> float:
     return total / 1e6
 
 
+def fx_counts(fin: FinishPlan) -> dict[str, int]:
+    """How many of each P2 footage fx a plan uses (the Style.fx_max keys)."""
+    from reel import fx
+
+    out: dict[str, int] = {}
+    for t in fin.transitions:
+        k = t.type.value
+        if k in ("light_leak", "zoom_blur", "flash") or (k == "whip" and fx.designed(t)):
+            out[k] = out.get(k, 0) + 1
+    bd = sum(el.backdrop.value != "none" for el in [*fin.graphics, *fin.motion])
+    if bd:
+        out["backdrop"] = bd
+    if fin.cutouts:
+        out["cutout"] = len(fin.cutouts)
+    return out
+
+
+def fx_style_issues(fin: FinishPlan, style) -> list[Issue]:
+    """A style that sets `fx_max` allows only those footage fx, at most that many each (errors: they are caps, like the
+    engine's). A style without it has no opinion (the engine caps apply; the finish context offers none)."""
+    if style is None or not style.fx_max:
+        return []
+    issues = []
+    for k, n in fx_counts(fin).items():
+        if k == "flash" and k not in style.fx_max:
+            continue  # the old overlay flash keeps its old rule (style.transitions)
+        cap = style.fx_max.get(k, 0)
+        if n > cap:
+            issues.append(Issue("style_fx_max", "transitions" if k in ("light_leak", "zoom_blur", "whip", "flash") else
+                                "cutouts" if k == "cutout" else "graphics",
+                                f"House style `{style.name}` allows {cap} {k} per reel; the plan has {n}.",
+                                f"Keep at most {cap}" + (" (remove it)." if not cap else ": keep the strongest.")))
+    return issues
+
+
 def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = None, reel_s: float | None = None) -> list[Issue]:
     """Departures from the brief's house style. A field in `style.locked` is an error (the Editor must fix it,
     like a brand-kit lock); any other field the style sets gives a warning. Fields the brand kit fixes are never
@@ -1115,6 +1363,7 @@ def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = 
         elif k in style.graphic_styles and (m.style or "") != style.graphic_styles[k]:
             bad("graphic_styles", f"motion[{n}].style", f"{k} style is {m.style!r}, the style uses {style.graphic_styles[k]!r}.",
                 f"Set style to {style.graphic_styles[k]!r}.")
+    issues += fx_style_issues(fin, style)
     titled = bool(fin.hook_title.text.strip())
     if style.hook_title == "none" and titled:
         bad("hook_title", "hook_title.text", "the style uses no hook title.", 'Set hook_title.text to "".')
