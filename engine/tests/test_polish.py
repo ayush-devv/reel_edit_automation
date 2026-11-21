@@ -4,6 +4,8 @@ captions kept for every word an element doesn't show, and the stricter stock b-r
 from fractions import Fraction
 from pathlib import Path
 
+import pytest
+
 from reel import cli, scene_kit
 from reel.compile import ClipInfo, _bare, compile_timeline
 from reel.schemas.perception import Word, WordTable
@@ -126,6 +128,143 @@ def test_a_caption_flash_between_a_stack_and_a_scene_is_closed_and_its_word_draw
     far = compile_timeline(_story(), _finish(motion=[stack.model_copy(update={"from_word": 18, "to_word": 18, "text": "PUT"})],
                                              scenes=[_scene(a=22, b=23, text="separate")]), WORDS, CLIPS, FPS, IDX)
     assert all(w.text != "ten" for w in far.designed[0].words) and _hidden_but_not_shown(far) == []
+
+
+# ------------------------------------------------------------------ 2. stricter stock b-roll relevance
+
+# The trial's stock index rows (scratchpad/coverage/trial/ws/*/broll/index.json), as the describer wrote them from the
+# old full-frame (16:9) contact sheets: (id, searched for, description, subjects, fits_search).
+TRIAL_ACCEPTED = [
+    ("b_f5835af4", "yo-yo bouncing up and down", "blue yo-yo on a string bobbing up and down against a grey concrete step", ["yo-yo", "string"]),
+    ("b_c898e8fc", "hourglass sand running out", "hourglass on a stand with sand trickling into the lower bulb, dark grey backdrop", ["hourglass", "sand"]),
+    ("b_f1a11657", "person watching sunrise alone", "lone silhouetted person sitting on seaside rocks facing the ocean at dusk, pink-blue horizon",
+     ["person", "rocks", "ocean"]),
+    ("b_f1a11657", "person watching sunrise alone", "silhouette of a person sitting alone on seaside rocks facing the sea at dusk, pink horizon",
+     ["person", "rocks", "sea"]),
+]
+TRIAL_REJECTED = [
+    ("b_e69ddbd6", "hand pinching belly fat", "plated crispy pork belly cubes with cucumber roll and yellow sauce on a black plate", ["pork belly"]),
+    ("b_a2560de7", "pharmacist measuring small pill dose", "small ginger dog standing on a paved patio by a garden lawn and flower pot", ["dog"]),
+    ("b_b3fcdd0c", "insulin syringe drawing from vial", "syringe with blue fluid and needle angled up against a black background", ["syringe"]),
+    ("b_5900955e", "person stepping on bathroom scale", "person in dark parka walking away across snowy field toward wind turbines", ["person"]),
+    ("b_3e95628c", "hourglass sand running out", "overcast beach with a large rock outcrop and distant small figures by the surf", ["beach"]),
+    ("b_12b47572", "insulin syringe drawing from vial", "empty plastic syringe rotating on a lit turntable against a dark blue background", ["syringe"]),
+    ("b_600d5755", "family laughing at dinner", "children eating meals from trays at a long wooden table in a dark wood-panelled dining hall, warm light, shallow focus",
+     ["children", "table"]),
+    ("b_b1c53793", "family laughing at dinner", "close-up of a toddler looking around and smiling outdoors, adult beside them, green blurred background",
+     ["toddler", "adult"]),
+    ("b_c4476222", "slot machine lights spinning", "dark, moody interior with a record player tonearm in silhouette against a blurred bright window", ["record player"]),
+    ("b_86af3ddc", "DNA double helix rotating", "3D render of many grey-blue cubes drifting in a dense field", ["cubes"]),
+    ("b_f5412d50", "son holding elderly father's hand", "blurry hand holding a child's crayon drawing of a family under an umbrella", ["hand", "drawing"]),
+    ("b_6464db63", "worried senior man staring window", "shirtless young man in a dim room, looking at camera then glancing down", ["man"]),
+]
+# What the viewer saw of b_f5835af4 (the reel crops the centre 9:16 of the 16:9 clip; the yo-yo swings at the edges), in
+# the Reviewer's words (qa/review.json, major): "a blurred close-up of grey tactile paving with a blue smudge passing through"
+PAVING = "blurred close-up of grey tactile paving with a blue smudge passing through"
+
+
+def _row(q, desc, subjects, ok=True, **kw):
+    return {"searched_for": q, "description": desc, "subjects": subjects, "fits_search": ok, "source": "Pixabay", **kw}
+
+
+def test_the_clips_the_trial_accepted_still_pass_and_its_rejections_stay_out():
+    from reel import broll
+
+    for _id, q, desc, subj in TRIAL_ACCEPTED:
+        assert broll.fits(_row(q, desc, subj)), (_id, q)
+    for _id, q, desc, subj in TRIAL_REJECTED:
+        assert not broll.fits(_row(q, desc, subj, ok=False)), (_id, q)
+    # client footage (no search) and rows indexed before any of these fields always pass
+    assert broll.fits({"description": "blurred abstract texture"}) and broll.fits({"description": "indexed long ago"})
+
+
+def test_the_paving_clip_fails_however_the_describer_answers():
+    """The clip the trial cut to on reel 2's key line. Described from the reel's crop (what the Reviewer saw), it fails on
+    every count, even with fits_search wrongly true: a whole-frame blur, no yo-yo named, the subject cut off, a texture."""
+    from reel import broll
+
+    q = "yo-yo bouncing up and down"
+    assert not broll.fits(_row(q, PAVING, ["tactile paving", "blue smudge"]))  # the old fields only (fits_search true)
+    assert not broll.shows_subject(q, PAVING, ["tactile paving", "blue smudge"])
+    assert broll.WHOLE_BLUR.search(PAVING)
+    sharp_paving = "grey tactile paving and a concrete kerb, a blue disc at the right edge"
+    assert not broll.fits(_row(q, sharp_paving, ["paving"], texture=True))
+    yoyo_at_edge = "blue yo-yo on a string at the right edge of grey paving"
+    assert broll.fits(_row(q, yoyo_at_edge, ["yo-yo"]))  # the text alone can't see the crop …
+    assert not broll.fits(_row(q, yoyo_at_edge, ["yo-yo"], subject_seen="cut_off"))  # … the describer's new field does
+    for seen in ("small", "blurred", "absent"):
+        assert not broll.fits(_row(q, yoyo_at_edge, ["yo-yo"], subject_seen=seen))
+
+
+def test_the_subject_must_be_named_not_just_a_word_shared():
+    from reel import broll
+
+    assert broll.search_subject("hourglass sand running out") == ["hourglass", "sand"]
+    assert broll.search_subject("insulin syringe drawing from vial") == ["insulin", "syringe"]
+    assert broll.search_subject("runner exhausted on track") == ["runner", "exhausted"]
+    assert not broll.shows_subject("hourglass sand running out", "overcast beach with wet sand and surf")
+    assert not broll.shows_subject("insulin syringe drawing from vial", "syringe with blue fluid on black")
+    assert broll.shows_subject("person watching sunrise alone", "a woman sitting on rocks at dawn")  # any person is a person
+    assert broll.shows_subject("friends laughing at dinner", "three women laughing around a table")  # any group is a group
+    assert not broll.shows_subject("friends laughing at dinner", "a plate of pasta on a table")
+
+
+def test_a_texture_passes_only_when_the_search_asks_for_one():
+    from reel import broll
+
+    assert broll.fits(_row("concrete texture background", "grey concrete wall texture, soft light", ["concrete"], texture=True))
+    assert broll.fits(_row("abstract blue bokeh", "abstract blue bokeh lights, out of focus", ["bokeh"], texture=True))
+    assert not broll.fits(_row("coffee cup steaming", "out of focus brown blur, a cup shape at the edge", ["cup"]))
+    # a sharp subject on a soft background is a normal shot, not a blur
+    for ok in ("close-up of a coffee cup steaming, blurred background", "coffee cup steaming on a desk, shallow focus",
+               "coffee cup steaming, out of focus background"):
+        assert broll.fits(_row("coffee cup steaming", ok, ["coffee cup"])), ok
+
+
+def test_the_describer_must_answer_the_new_fields_and_its_schema_joins_the_stage_hash():
+    from reel import broll
+    from reel.decide import all_required
+
+    item = all_required(broll.BrollDescriptions.model_json_schema())["$defs"]["BrollDescription"]
+    assert {"subject_seen", "texture", "fits_search"} <= set(item["required"])
+    persona = broll.PERSONA.read_text()
+    assert "as the reel will show it" in persona and "`subject_seen`" in persona and "`texture`" in persona
+    import inspect
+
+    from reel.stages import edit
+
+    src = inspect.getsource(edit._broll_hash)
+    assert "model_json_schema" in src and "REEL_CROP" in src  # a schema or sheet change re-describes the pool
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not __import__("reel.config", fromlist=["x"]).ffmpeg_path().exists(), reason="needs pinned ffmpeg")
+def test_the_contact_sheet_shows_the_reels_crop(tmp_path):
+    """A 16:9 clip whose subject (a blue square) sits in the right third: the full frame shows it, the reel's centre 9:16
+    window (what b-roll sheets now show the describer) doesn't, like the trial's yo-yo over paving."""
+    import numpy as np
+
+    from reel import broll, sheets, tools
+
+    clip = tmp_path / "wide.mp4"
+    tools.ffmpeg(["-y", "-f", "lavfi", "-i", "color=c=gray:s=640x360:r=25:d=2", "-vf", "drawbox=x=520:y=140:w=80:h=80:color=blue:t=fill",
+                  "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(clip)])
+
+    def pixels(png):
+        raw = tmp_path / f"{png.stem}.raw"
+        tools.ffmpeg(["-y", "-i", str(png), "-f", "rawvideo", "-pix_fmt", "rgb24", str(raw)])
+        return np.fromfile(raw, np.uint8).reshape(-1, 3).astype(int)
+
+    def blue_share(px):
+        return float(((px[:, 2] > 150) & (px[:, 0] < 100) & (px[:, 1] < 100)).mean())
+
+    stamps = [(0.2, "a"), (1.0, "b"), (1.8, "c")]
+    full = pixels(sheets.make_sheets(clip, stamps, tmp_path / "full", tile_w=broll.SHEET_TILE_W, grid=(3, 1))[0])
+    crop = pixels(sheets.make_sheets(clip, stamps, tmp_path / "crop", crop=broll.REEL_CROP, tile_w=broll.SHEET_TILE_W, grid=(3, 1))[0])
+    assert blue_share(full) > 0.01 and blue_share(crop) == 0.0
+    w = 3 * broll.SHEET_TILE_W + 2 * 6  # three tiles in one row, 6 px padding
+    assert len(crop) % w == 0 and 630 <= len(crop) // w <= 650  # 9:16 tiles (360 × ~640) …
+    assert len(full) % w == 0 and 195 <= len(full) // w <= 210  # … where the full frame gives 16:9 ones (360 × ~202)
 
 
 # ------------------------------------------------------------------ 4. scene files: cleanup after composite, `reel clean`

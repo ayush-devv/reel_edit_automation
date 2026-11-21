@@ -134,7 +134,8 @@ def _broll_hash(ctx: StageContext) -> str:
     if not folders:
         return "none"
     files = sorted((f.name, f.stat().st_size, int(f.stat().st_mtime)) for d in folders for f in d.iterdir() if f.suffix.lower() in broll.VIDEO_EXT)
-    return hash_inputs({"files": files, "fps": project.project_fps(ctx.ws).__str__(), "persona": file_fingerprint(broll.PERSONA), "v": VERSION})
+    return hash_inputs({"files": files, "fps": project.project_fps(ctx.ws).__str__(), "persona": file_fingerprint(broll.PERSONA), "v": VERSION,
+                        "schema": broll.BrollDescriptions.model_json_schema(), "sheet": [broll.REEL_CROP, broll.SHEET_TILE_W]})
 
 
 def _broll(ctx: StageContext) -> dict:
