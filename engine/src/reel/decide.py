@@ -229,7 +229,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     lines.append("")
     lines += ["## B-roll (cutaways over the voice; `full` replaces the picture, `pip` = picture-in-picture card). "
               "Ranked by how well each clip's description matches your kept lines; “suits” names the lines it fits best.", ""]
-    broll = _allowed(inp.idx, inp.idx.broll)
+    from reel.broll import usable
+
+    broll = usable(_allowed(inp.idx, inp.idx.broll))  # stock clips whose frames miss their search are left out
     if not broll:
         lines += ["Empty — use none.", ""]
     from reel import asset_search
@@ -239,7 +241,8 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     kept = [(it.id, " ".join(by[i].text for i in range(it.word_start, it.word_end + 1) if i in by)) for it in story.items]
     for r in asset_search.rank_broll(broll, kept, batch_used=batch_broll(inp.ws)):
         b = broll[r["id"]]
-        notes = ([f"suits {', '.join(r['for'])}"] if r["for"] else []) + ([f"near-duplicate of `{r['same_as']}`: use one, not both"] if r["same_as"] else []) \
+        notes = ([f"searched for the line “{b['moment']}”"] if b.get("moment") else []) \
+            + ([f"suits {', '.join(r['for'])}"] if r["for"] else []) + ([f"near-duplicate of `{r['same_as']}`: use one, not both"] if r["same_as"] else []) \
             + (["already used in a sibling reel from this recording"] if r["batch_used"] else [])
         lines.append(f"- `{r['id']}` {b.get('duration_ms', 0) / 1000:.1f} s · {b.get('shot', '?')}, {b.get('motion', '?')}, {b.get('mood', '')} — "
                      f"{b.get('description', b.get('name', ''))} ({b.get('source', 'library')})" + (f" — {'; '.join(notes)}" if notes else ""))

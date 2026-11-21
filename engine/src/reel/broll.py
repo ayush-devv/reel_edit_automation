@@ -37,6 +37,9 @@ class BrollDescription(_Strict):
     motion: str  # static | pan | handheld | tracking | timelapse
     mood: str
     best_at: str  # "start" | "middle" | "end" — where the strongest moment is
+    # a stock clip: do the frames clearly show what it was searched for? (False keeps it out of the Editor's menu;
+    # the default only loads indexes written before the field existed)
+    fits_search: bool = True
 
 
 class BrollDescriptions(_Strict):
@@ -66,6 +69,7 @@ def conform(ws: Workspace, folder: Path | list[Path], fps) -> list[dict]:
                     "width": p.video.display_width, "height": p.video.display_height, "sheet": str(sheet.relative_to(ws.root)),
                     "source": lic.get("source", "client"), "license": lic.get("license", "client-supplied"),
                     **{k: lic[k] for k in ("licence_id", "source_url", "sha256", "downloaded_at") if lic.get(k)},  # provenance (reel.licences)
+                    **({"searched_for": lic["query"], "moment": lic.get("moment", "")} if lic.get("query") else {}),  # a stock clip's search
                     **({"credit": f"{lic['author']} ({lic['page']})"} if lic.get("author") else {})})
     return out
 
@@ -73,10 +77,13 @@ def conform(ws: Workspace, folder: Path | list[Path], fps) -> list[dict]:
 def describe(ws: Workspace, clips: list[dict], caller=claude_call.call) -> dict[str, BrollDescription]:
     if not clips:
         return {}
-    lines = ["# B-roll to describe", "", "| id | file | duration | contact sheet |", "|---|---|---|---|"]
-    lines += [f"| {c['id']} | {c['name']} | {c['duration_ms'] / 1000:.1f} s | {c['sheet']} |" for c in clips]
+    lines = ["# B-roll to describe", "", "| id | file | duration | contact sheet | searched for |", "|---|---|---|---|---|"]
+    lines += [f"| {c['id']} | {c['name']} | {c['duration_ms'] / 1000:.1f} s | {c['sheet']} | "
+              + (f"\"{c['searched_for']}\" for the line \"{c.get('moment', '')}\"" if c.get("searched_for") else "—") + " |" for c in clips]
     atomic_write_bytes(ws.path("broll", "describe.md"), ("\n".join(lines) + "\n").encode())
-    res = caller(PROMPT, BrollDescriptions.model_json_schema(), cwd=ws.root, persona_file=PERSONA, effort="low",
+    from reel.decide import all_required
+
+    res = caller(PROMPT, all_required(BrollDescriptions.model_json_schema()), cwd=ws.root, persona_file=PERSONA, effort="low",
                  log_file=ws.path("log", "runs.jsonl"), label="broll_describe")
     got = BrollDescriptions.model_validate(res.data)
     return {d.id: d for d in got.clips}
@@ -91,6 +98,12 @@ def index(ws: Workspace, folder: Path | list[Path], fps, caller=claude_call.call
             c.update(d.model_dump(exclude={"id"}))
     atomic_write_json(ws.path("broll", "index.json"), {"clips": clips})
     return {"clips": len(clips), "described": len(desc)}
+
+
+def usable(pool: dict[str, dict]) -> dict[str, dict]:
+    """The clips the Editor may choose from: every client clip, and the stock clips whose frames show what they were
+    searched for (`fits_search`). The rest stay in broll/index.json, for the record."""
+    return {k: v for k, v in pool.items() if v.get("fits_search", True)}
 
 
 def best_src_in_us(meta: dict, need_us: int) -> int:

@@ -96,8 +96,12 @@ def test_queries_fill_the_pool_with_caps_dedupe_and_licence(tmp_path):
                {"query": "brain scan", "moment": "dementia"}, {"query": "kitchen scale", "moment": "weighing"}]
     fetch, _ = _fetch({"sugar cubes falling": [1, 2, 3], "orange juice pouring": [2, 4, 5], "brain scan": [6, 7], "kitchen scale": [8]})
     out = stock.fetch_for_project(tmp_path, tmp_path / "clips", lambda *a, **k: _result({"queries": queries}), key="k", fetch=fetch)
-    assert out["status"] == "ok" and len(out["clips"]) == stock.MAX_CLIPS  # 2 per query, 6 total
+    assert out["status"] == "ok" and len(out["clips"]) == 7  # 2 per query; "kitchen scale" has one
     assert out["clips"][:4] == ["pexels_1.mp4", "pexels_2.mp4", "pexels_4.mp4", "pexels_5.mp4"]  # clip 2 is not taken twice
+    many = [{"query": f"q{n}", "moment": ""} for n in range(9)]
+    fetch, _ = _fetch({f"q{n}": [100 + 2 * n, 101 + 2 * n] for n in range(9)})
+    out = stock.fetch_for_project(tmp_path, tmp_path / "cap", lambda *a, **k: _result({"queries": many}), key="k", fetch=fetch)
+    assert len(out["clips"]) == stock.MAX_CLIPS and len(out["queries"]) <= stock.MAX_QUERIES
     side = json.loads((tmp_path / "clips" / "pexels_1.json").read_text())
     assert side["source"] == "Pexels" and side["query"] == "sugar cubes falling"
 
@@ -190,3 +194,44 @@ def test_cli_stock_switch_is_three_way(monkeypatch):
     for extra in ([], ["--stock"], ["--no-stock"]):
         cli.main(["run", "/x", "--project", "/p", *extra])
     assert seen == [None, True, False]  # not given = on when a key is saved
+
+
+# ------------------------------------------------------------------ the scout reads the talk; results must show the search
+
+
+def test_the_scout_reads_the_transcript_not_only_the_footage_summary():
+    """Gold reel xmEnK: summary.md holds no words, so the scout searched for "university campus walkway" from the
+    guests' unconfirmed university names. It now reads tables/script.md and writes searches per beat."""
+    assert "tables/script.md" in stock.SCOUT_PROMPT
+    persona = stock.SCOUT.read_text()
+    assert "tables/script.md" in persona and "beat" in persona and "idea of the beat" in persona
+    assert stock.scout_schema()["properties"]["queries"]["maxItems"] == stock.MAX_QUERIES
+
+
+def test_relevance_reads_the_providers_own_tags():
+    assert stock.relevance("slot machine lights spinning", "casino, slot machine, gambling") == 2
+    assert stock.relevance("friends laughing around campfire", "campfire, fire, night") == 1
+    assert stock.relevance("person watching sunrise", "double bass, music, silhouette") == 0
+    assert stock.relevance("hiker reaching summit", "") is None  # nothing to judge by
+    assert stock.pexels_slug("https://www.pexels.com/video/woman-running-on-a-beach-1234567/") == "woman running on a beach"
+
+
+def test_candidates_whose_tags_miss_the_search_are_never_downloaded(tmp_path):
+    hits = [{**_pixabay_hit(1), "tags": "double bass, music, silhouette"}, {**_pixabay_hit(2), "tags": "sunrise, mountain, person"},
+            {**_pixabay_hit(3)}, {**_pixabay_hit(4), "tags": "sunrise, sky"}]
+
+    def fetch(url, key):
+        if "pixabay.com/api" in url:
+            assert "per_page=30" in url  # 10 candidates asked for, 3× for Pixabay's filtering
+            return json.dumps({"hits": hits}).encode()
+        return b"MP4DATA"
+
+    q = [{"query": "person watching sunrise", "moment": "the why of your existence"}]
+    out = stock.fetch_for_project(tmp_path, tmp_path / "c", lambda *a, **k: _result({"queries": q}), keys={"pixabay": "PK"}, fetch=fetch)
+    assert out["clips"] == ["pixabay_2.mp4", "pixabay_4.mp4"]  # best tag match first; the double bass is dropped
+    assert out["rejected"] == 1
+    side = json.loads((tmp_path / "c" / "pixabay_2.json").read_text())
+    assert side["query"] == "person watching sunrise" and side["moment"] == "the why of your existence" and "sunrise" in side["tags"]
+    # an untagged candidate is kept when nothing better exists: the describer judges it on its frames
+    bass, untagged = {"id": 1, "meta": "double bass, music, silhouette"}, {"id": 3, "meta": ""}
+    assert stock.choose("person watching sunrise", [bass, untagged], 2) == [untagged]
