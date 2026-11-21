@@ -68,6 +68,24 @@ def test_render_stage_rebuilds_only_the_sound_when_only_the_sound_changed(stage)
     assert state["calls"][-1] == "full"
 
 
+def test_a_jl_cut_rebuilds_only_the_sound(stage):
+    """A J/L moves voice clips only (compile.apply_jl): the picture fingerprint holds, the audio-only path runs."""
+    ctx, state = stage
+    edit._render(ctx)
+    tl = _tl()
+    v = tl.video[0]
+    two = tl.model_copy(update={"video": [v.model_copy(update={"dur_f": 45, "src_out_us": 1_500_000}),
+                                          v.model_copy(update={"id": "v_k2", "at_f": 45, "dur_f": 45, "src_in_us": 2_000_000, "src_out_us": 3_500_000})],
+                                "audio": [tl.audio[0].model_copy(update={"dur_f": 45}),
+                                          tl.audio[0].model_copy(update={"id": "a_k2", "at_f": 45, "dur_f": 45, "src_in_us": 2_000_000}), tl.audio[1]]})
+    state["tl"] = two
+    edit._render(ctx)
+    a2 = two.audio[1]
+    state["tl"] = two.model_copy(update={"audio": [two.audio[0], a2.model_copy(update={"at_f": 39, "dur_f": 51, "src_in_us": 1_800_000}), two.audio[2]]})
+    edit._render(ctx)  # a J of 6 frames before k2
+    assert state["calls"] == ["full", "full", "audio"]
+
+
 @pytest.fixture
 def ov(stage, monkeypatch):
     ctx, state = stage
