@@ -65,6 +65,32 @@ licences:
     aliases: ["^MIT$"]
     ml_indexing_ok: true
 
+  - id: isc
+    title: ISC License
+    family: permissive-code
+    url: https://opensource.org/license/isc-license-txt
+    text: lucide-LICENSE.txt  # the ISC text as shipped by Lucide (only its copyright line is project-specific)
+    text_kind: pack-notice
+    retrieved: "2026-11-21"
+    aliases: ["^ISC$"]
+    ml_indexing_ok: true
+    notes: Keep the copyright line and permission notice with redistributed copies. Rendered output carries no licence terms of its own.
+
+  - id: ofl-1.1
+    title: SIL Open Font License 1.1
+    family: font
+    url: https://openfontlicense.org/open-font-license-official-text/
+    text: ofl-inter.txt  # the full OFL 1.1 text as shipped by each font (only the copyright line differs)
+    text_kind: pack-notice
+    retrieved: "2026-11-21"
+    aliases: ["^OFL[- ]1\\.1$", "^SIL Open Font"]
+    ml_indexing_ok: true
+    notes: >-
+      Free to use, embed and burn into any video, commercial and client work included; no credit on the reel. The font
+      files may be redistributed only with their copyright and licence, never sold on their own, and a modified font may
+      not use a Reserved Font Name (e.g. "Playfair Display"). Rendered pixels are not the Font Software: the OFL puts no
+      terms on the video itself.
+
   - id: apache-2.0
     title: Apache License 2.0
     family: permissive-code
@@ -168,6 +194,7 @@ licences:
 # Packs: a source name (the asset's `source`) → its licence and the licence file shipped inside the pack.
 sources:
   "reel procedural": {licence: owned}
+  "reel synth": {licence: owned}  # reel.sfx_synth mood palettes, assets/sfx/synth (`reel assets synth`)
   "Kenney UI Audio": {licence: cc0-1.0, notice: kenney-ui-audio.txt}
   "Kenney Interface Sounds": {licence: cc0-1.0, notice: kenney-interface-sounds.txt}
   "Kenney Digital Audio": {licence: cc0-1.0, notice: kenney-digital-audio.txt}
@@ -189,3 +216,17 @@ sources:
   # Generated SFX (`reel listen adopt`): only files the owner ticked usable in a listening round. Each index entry records
   # prompt, seed, model commit and weights sha256. Weights stabilityai/stable-audio-3-optimized @ 30cb2644.
   "Stable Audio 3 Small-SFX (Stability AI)": {licence: stability-community, notice: stability-community-LICENSE.md}
+  # Bundled in renderer/ (exact versions in renderer/package.json) and burned into every reel that names them; they are
+  # not library assets, so the per-reel gate never sees them: these rows record the terms and the shipped notice.
+  # Fonts via @fontsource (each notice is the font's own LICENSE from node_modules, with its copyright line).
+  "Fontsource Inter": {licence: ofl-1.1, notice: ofl-inter.txt}
+  "Fontsource Plus Jakarta Sans": {licence: ofl-1.1, notice: ofl-plus-jakarta-sans.txt}
+  "Fontsource Instrument Serif": {licence: ofl-1.1, notice: ofl-instrument-serif.txt}
+  "Fontsource Playfair Display": {licence: ofl-1.1, notice: ofl-playfair-display.txt}  # Reserved Font Name "Playfair Display"
+  "Fontsource Caveat": {licence: ofl-1.1, notice: ofl-caveat.txt}
+  "Fontsource Anton": {licence: ofl-1.1, notice: ofl-anton.txt}
+  "Fontsource Bebas Neue": {licence: ofl-1.1, notice: ofl-bebas-neue.txt}
+  # Icon sets via @iconify-json (the packages ship no LICENSE file; the notice is the upstream LICENSE named in the package's
+  # info.json, retrieved 2026-11-21). Lucide's notice also carries the MIT terms of the icons derived from Feather (Cole Bemis).
+  "Lucide icons": {licence: isc, notice: lucide-LICENSE.txt}  # @iconify-json/lucide, github.com/lucide-icons/lucide
+  "Phosphor icons": {licence: mit, notice: phosphor-LICENSE.txt}  # @iconify-json/ph, github.com/phosphor-icons/core

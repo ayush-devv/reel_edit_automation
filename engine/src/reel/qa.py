@@ -125,9 +125,11 @@ def _num(v: str | None, d: float) -> float:
 
 def skip_windows(tl: Timeline) -> list[tuple[int, int]]:
     """Half-open frame windows where the overlay cannot be judged as captions at all: full-screen
-    graphics (text_card, cta_card style=card) and white flashes (±1 frame), mirroring Overlay.tsx/Graphics.tsx."""
+    graphics (text_card, cta_card style=card), white flashes (±1 frame), mirroring Overlay.tsx/Graphics.tsx, and the
+    caption-hide windows of the motion track (no caption is drawn there)."""
     out = [(g.start_f, g.end_f) for g in tl.graphics if g.kind in FULLSCREEN_GRAPHICS or (g.kind == "cta_card" and g.style == "card")]
     out += [(f.at_f - f.frames // 2 - 1, f.at_f + f.frames // 2 + 2) for f in tl.flashes]
+    out += [(a, b) for a, b in (tl.captions.hidden if tl.captions else [])]
     return out
 
 
@@ -180,6 +182,35 @@ def page_frames(tl: Timeline) -> list[int]:
     return [f for f, _ in page_samples(tl)]
 
 
+def shown_text(pages: list[tuple[int, int, int]], tl: Timeline) -> list[tuple[int, int, int]]:
+    """(start_f, end_f, characters) of everything there is to read: caption pages outside the motion track's caption-hide
+    windows (a page partly hidden keeps its visible part, its characters in proportion), plus the motion text on screen
+    (kinetic_stack words, icon labels, marks', trails' and centre words; number_tiles labels from each tile's reveal to its
+    dock)."""
+    hidden = tl.captions.hidden if tl.captions else []
+    if not hidden and not tl.motion:
+        return pages
+    out = []
+    for s, e, c in pages:
+        cuts = sorted((max(s, a), min(e, b)) for a, b in hidden if a < e and s < b)
+        parts, cur = [], s
+        for a, b in cuts:
+            if a > cur:
+                parts.append((cur, a))
+            cur = max(cur, b)
+        if cur < e:
+            parts.append((cur, e))
+        out += [(a, b, c * (b - a) / (e - s)) for a, b in parts]
+    for m in tl.motion:
+        if m.kind != "number_tiles" and m.text and m.end_f > m.start_f:  # a stack's words, a label, a mark's or a trail's text
+            out.append((m.start_f, m.end_f, len(m.text)))
+        if m.kind == "number_tiles":
+            for label, r, d in zip(m.items, m.reveal_f, m.dock_f):
+                if d > r:
+                    out.append((r, d, len(label) + 2))  # "1 " + the label
+    return out
+
+
 def reading_speed(tl: Timeline) -> GateResult:
     """Sustained reading rate: characters shown per second over a sliding READ_WINDOW_S window of output time.
 
@@ -190,6 +221,7 @@ def reading_speed(tl: Timeline) -> GateResult:
     fps = tb.parse_rate(tl.fps)
     pages = [(p.start_f, p.end_f, sum(len(w.text) for w in p.words) + max(0, len(p.words) - 1))
              for p in (tl.captions.pages if tl.captions else []) if p.end_f > p.start_f]
+    pages = shown_text(pages, tl)
     if not pages:
         return GateResult("reading_speed", True, detail="no captions", measured={"max_cps": 0.0})
     win = _js_round(READ_WINDOW_S * float(fps))
@@ -459,6 +491,10 @@ def non_caption_mask(tl: Timeline, f: int, shape: tuple[int, int], faces: list[d
         if g.start_f <= f < g.end_f:
             for r in _graphic_rects(g, tl, faces, safe):
                 rect(*r)
+    for ev in tl.motion:  # the motion kit paints inside the boxes compile gave each element (springs and shadows: padded)
+        for b in ev.boxes:
+            if b.start_f <= f < b.end_f:
+                rect(b.x * W - P, b.y * H - P, (b.x + b.w) * W + P, (b.y + b.h) * H + P)
     for pip in tl.pips:  # Overlay.tsx PipCard: 0.42W × 4:3 card in a corner; 5 px border, 18/50 px drop shadow
         if pip.start_f <= f < pip.end_f:
             pw = _js_round(W * 0.42)
@@ -596,9 +632,9 @@ def frozen_and_black(tl: Timeline, final: Path, dips: list[tuple[int, int]]) -> 
 
 
 def frame_and_loudness(tl: Timeline, final: Path) -> list[GateResult]:
-    from reel.tools import ffprobe_frame_times
+    from reel.tools import ffprobe_frame_count
 
-    frames = len(ffprobe_frame_times(final))
+    frames = ffprobe_frame_count(final)
     m = mix.measure(final)
     problems = mix.check_delivery(m)
     return [GateResult("frame_count", frames == tl.duration_f, mode="block", detail=f"{frames}/{tl.duration_f} frames"),

@@ -247,6 +247,30 @@ def story_checkin_wanted(args: argparse.Namespace, ws, options: dict) -> bool:
         return False
 
 
+def run_language(args: argparse.Namespace, project: Path) -> str | None | bool:
+    """The language `reel run` records, checked before anything is written (False: refused, the reason printed).
+
+    --language wins, else what this project's last run recorded (a re-run keeps it, and perception's input hash with
+    it). The brief's own `language` also satisfies the check but is not copied into the options (old hashes unchanged)."""
+    from reel import brief as brief_mod
+    from reel import config
+
+    prev = project / "run_options.json"
+    recorded = (json.loads(prev.read_text()) or {}).get("language") if prev.exists() else None
+    language = args.language or recorded
+    try:
+        from_brief = brief_mod.load_brief(args.brief).language if args.brief else None
+    except Exception as exc:  # noqa: BLE001 — a brief that does not load is refused here, not after ingest
+        print(f"error: the brief {args.brief} is not valid: {exc}", file=sys.stderr)
+        return False
+    try:
+        config.require_language(language or from_brief)
+    except config.LanguageRequired as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return False
+    return language
+
+
 def _cmd_run(args: argparse.Namespace) -> int:
     from reel.runner import run_pipeline
     from reel.stages import EDIT_PIPELINE, PIPELINE
@@ -259,9 +283,12 @@ def _cmd_run(args: argparse.Namespace) -> int:
         return 2
     src = Path(args.input).resolve()
     project = Path(args.project).resolve() if args.project else Path.cwd() / "projects" / src.stem
+    language = run_language(args, project)
+    if language is False:
+        return 2
     ws = Workspace.create(project)
     absolute = lambda p: str(Path(p).resolve()) if p else None  # noqa: E731
-    options = {"input": str(src), "fps": args.fps, "encoder": args.encoder, "language": args.language,
+    options = {"input": str(src), "fps": args.fps, "encoder": args.encoder, "language": language,
                "brief": absolute(args.brief), "brand": absolute(args.brand), "asr_repo": args.asr_repo, "skip_visual": args.skip_visual,
                "broll": absolute(args.broll), "reference": absolute(args.reference), "stock": args.stock}  # None = on when a key is saved
     options["skip_review"] = args.skip_review
@@ -484,6 +511,18 @@ def _cmd_assets_fetch(args: argparse.Namespace) -> int:
         print(f"  {k:10} {n}")
     mb = {k: v / 1e6 for k, v in res["disk_bytes"].items()}
     print(f"\ndisk: sfx {mb['sfx']:.1f} MB · music {mb['music']:.1f} MB")
+    for p in res["problems"]:
+        print(f"note: {p}")
+    return 0
+
+
+def _cmd_assets_synth(args: argparse.Namespace) -> int:
+    from reel import fetch_assets
+
+    res = fetch_assets.synth()
+    print(f"synthesised {res['sfx_new']} SFX ({res['source']}, owned) → {res['folder']}")
+    for (mood, role), n in res["by_mood_role"].items():
+        print(f"  {mood:10} {role:8} {n}")
     for p in res["problems"]:
         print(f"note: {p}")
     return 0
@@ -791,7 +830,12 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     if errors(issues):
         print(json.dumps({"ok": False, "issues": [i.as_dict() for i in errors(issues)]}, indent=2, ensure_ascii=False))
         return 2
-    tl = compile_timeline(story, finish, words, clips, fps, idx, edges=project.edges(ws), vad=project.vad_speech(ws), scene_cuts=project.scene_cuts(ws))
+    from reel import brief as brief_mod
+    from reel import styles
+
+    style = styles.for_brief(brief_mod.load_brief(project.brief_path(ws)))  # the motion cues' palette, as the compile stage picks it
+    tl = compile_timeline(story, finish, words, clips, fps, idx, edges=project.edges(ws), vad=project.vad_speech(ws), scene_cuts=project.scene_cuts(ws),
+                          sound_mood=style.sound_mood if style else None)
     out = ws.path("timeline", "timeline.json")
     atomic_write_json(out, tl.model_dump(mode="json"))
     print(f"timeline: {out} · {tl.duration_f} frames @ {tl.fps} · {len(tl.video)} video clips · {len(tl.captions.pages if tl.captions else [])} caption pages")
@@ -815,7 +859,9 @@ def _cmd_dry_run(args: argparse.Namespace) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="reel", description="Claude-driven reel editor engine")
+    from reel import config
+
+    parser =argparse.ArgumentParser(prog="reel", description="Claude-driven reel editor engine")
     parser.add_argument("-v", "--verbose", action="store_true")
     sub = parser.add_subparsers(dest="cmd", required=True)
 
@@ -831,7 +877,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--fps", help="override project fps, e.g. 30 or 30000/1001")
     p.add_argument("--encoder", default="prores_ks", choices=["prores_ks", "prores_videotoolbox"])
     p.add_argument("--force", action="append", help="re-run a stage even if up to date (repeatable)")
-    p.add_argument("--language", help="speech language: en | hi (default: brief, else auto-detect)")
+    p.add_argument("--language", choices=list(config.LANGUAGES),
+                   help="speech language, required unless the brief or this project's last run says it (never auto-detected)")
     p.add_argument("--brief", help="client brief JSON (briefs/<project>.json)")
     p.add_argument("--brand", help="brand kit JSON (brands/<client>.json)")
     p.add_argument("--asr-repo", help="override the ASR model repo (default mlx-community/whisper-large-v3-turbo)")
@@ -1008,6 +1055,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sonniss-pattern", help="regex on member paths to take (default: every categorised sound)")
     p.add_argument("--sonniss-per-category", type=int, default=12)
     p.set_defaults(func=_cmd_assets_fetch)
+
+    p = asub.add_parser("synth", help="(re)generate the mood-tagged synthesised SFX pack (assets/sfx/synth, owned) and index it; offline")
+    p.set_defaults(func=_cmd_assets_synth)
 
     p = asub.add_parser("remeasure-music", help="re-measure beats, downbeats and the drop of the music library (Beat This! if installed)")
     p.set_defaults(func=_cmd_remeasure_music)

@@ -190,6 +190,7 @@ export function createMockApi(opts: { engineDown?: boolean } = {}): Api {
     async createProject(input, onProgress) {
       await guard();
       if (!input.name.trim()) throw new ApiError(400, "Project name is required.");
+      if (!input.brief.language) throw new ApiError(400, "language is required: choose en, hi, hinglish (the spoken language is never auto-detected)", { field: "language" });
       const total = input.files.reduce((a, f) => a + f.size, 0) || 1;
       for (let k = 1; k <= 10; k++) {
         await wait(90);

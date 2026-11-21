@@ -244,6 +244,50 @@ class JLCut(_Strict):
     reason: str
 
 
+# ---- motion track (finish.motion; docs/product/motion-track-spec.md; rules in reel.validate.validate_motion, lowering in
+# reel.compile, constants in reel.motion). Word-anchored kit elements; Claude never writes frames.
+
+
+class MotionKind(str, Enum):
+    kinetic_stack = "kinetic_stack"  # 1–4 words (text) built word by word on the band, auto-fit; hide_caption true (it replaces the caption line)
+    number_tiles = "number_tiles"  # items (≤ 5) as numbered tiles, one popping on each reveal_words word, docking into a tracker until to_word
+    keyword_swap = "keyword_swap"  # not drawn by the kit: caption word from_word is set in `face`, coloured by `color_role`
+    icon_pop = "icon_pop"  # an icon (iconify id like lucide:clock, or an emoji) with an optional ≤ 3-word label (text), popping on from_word
+    mark = "mark"  # a rough-notation stroke (`mark`) as from_word is said: on a kinetic_stack's word (text = that word), else on its own text
+    orbit_ring = "orbit_ring"  # icons (items) or dots orbiting a thin ring around a centre word (text), or the face (style "face")
+    path_trail = "path_trail"  # a glowing dot leading text along a curve, the words fading up behind it
+    burst = "burst"  # `count` shapes or emoji flying out and locking into a ring
+
+
+class MotionBand(str, Enum):
+    upper = "upper"  # under the platform UI, above the head
+    center = "center"
+    lower = "lower"  # below the caption line, above the bottom UI
+    behind_head = "behind_head"  # the single matte window (the behind hook title) until P2
+
+
+class Motion(_Strict):
+    id: str
+    kind: MotionKind
+    item: str  # story item id; a group spanning several lines names its first item …
+    to_item: str  # … and its last one here ("" = one item)
+    from_word: int  # global word index inside `item` …
+    to_word: int  # … and inside `to_item` (or `item`)
+    band: MotionBand
+    style: str  # per kind; "" = the house style's default
+    reason: str
+    # kind-specific (neutral defaults; all required in the schema Claude fills)
+    text: str = ""  # kinetic_stack / path_trail words; icon_pop label; mark's word(s); orbit_ring / burst centre word
+    items: list[str] = []  # number_tiles labels (≤ 5); orbit_ring icons (≤ 6, iconify ids or emoji)
+    reveal_words: list[int] = []  # number_tiles: one word per item, where it is said; kinetic_stack / path_trail: [] or one per word
+    icon: str = ""  # icon_pop / burst: iconify id (lucide:clock, ph:…, noto:…) or an emoji
+    mark: str = ""  # mark: highlight | strike | underline | circle | box
+    face: str = ""  # keyword_swap: script | serif | condensed | display
+    color_role: str = ""  # keyword_swap / kinetic_stack / mark / …: problem | answer | neutral
+    count: int = 0  # burst: number of particles; orbit_ring without icons: dots (0 = 3)
+    hide_caption: bool = False  # hide the captions over this element's span (it shows the line itself)
+
+
 class FinishPlan(_Strict):
     hook_title: HookTitle
     grade: GradePlan
@@ -261,6 +305,7 @@ class FinishPlan(_Strict):
     holds: list[Hold] = []  # freeze frames at the end of an item (a beat to land a punchline, or the final frame)
     beat_pulse: float = 0.0  # 0 = off; 0.02–0.06 = a short zoom pulse on every downbeat of the music bed
     jl_cuts: list[JLCut] = []  # J/L split edits at line boundaries; empty = every cut is a straight cut (the default)
+    motion: list[Motion] = []  # the motion track: word-anchored kit elements in the overlay; empty = none (plans written before it)
 
 
 # ------------------------------------------------------------------ revisions

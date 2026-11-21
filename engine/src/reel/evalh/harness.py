@@ -137,9 +137,11 @@ def score_reel(r: dict, ws: Workspace, *, asr_backend, kappa: float | None, styl
     from reel.perception.audio import extract_wav
 
     final_ours = ws.path("render", "final.mp4")
-    heard, _ = asr_backend.transcribe(extract_wav(final_ours, ws.path("eval", "ours.wav")), r.get("language"), None)
+    language = config.whisper_language(r.get("language"))  # the manifest's language, never auto-detected
+    heard, _ = asr_backend.transcribe(extract_wav(final_ours, ws.path("eval", "ours.wav")), language, None)
     raw = project.word_table(ws)
-    g = gold.load_gold(_abs(r["final"]), raw, asr_backend, config.EVAL_DIR / "cache" / f"{r['id']}.gold.json")
+    g = gold.load_gold(_abs(r["final"]), raw, asr_backend, config.EVAL_DIR / "cache" / f"{r['id']}.{language}.gold.json",
+                       language=language)  # keyed by language: caches from auto-detect runs are not reused
     score, detail = gold.score_workspace(ws, g, heard_ours=heard, ours_cuts=len(visual.scene_cuts(final_ours)), kappa=kappa)
     if style_lib:
         from reel.evalh import style
@@ -188,7 +190,7 @@ def run_eval(split: str = "tuning", *, allow_holdout: bool = False, work_root: P
     from reel.evalh import style
 
     style_lib = style.library(manifest.get("reels", []), _abs)
-    asr = None
+    asr: dict = {}  # one ASR engine per language (ADR-0007)
     results = []
     for r in reels:
         ws = Workspace.create(work_root / r["id"])
@@ -196,14 +198,15 @@ def run_eval(split: str = "tuning", *, allow_holdout: bool = False, work_root: P
         brief = gold_dir / "brief.json"
         options = {"input": str(_abs(r["raw"])), "language": r.get("language"), "brief": str(brief) if brief.exists() else None}
         try:
+            config.require_language(r.get("language"))  # manifest.load checks it too: never None into perception
             if not r.get("final"):
                 raise FileNotFoundError(f"{r['id']}: no final.mp4 (gold edit) to score against")
             # fresh_decisions: re-ask the Editor even if inputs are unchanged (repeat runs measure decision variance)
             autofix.run(ws, EDIT_PIPELINE, options, caller=caller, force={"story", "finish"} if fresh_decisions else None)
-            if asr is None:
-                eng = config.ASR_ENGINES.get(r.get("language") or "en", config.ASR_ENGINES["en"])
-                asr = bakeoff.engines([eng])[eng]
-            row_r = {"id": r["id"], "language": r.get("language"), **score_reel(r, ws, asr_backend=asr, kappa=kappa, style_lib=style_lib)}
+            eng = config.ASR_ENGINES[r["language"]]
+            if eng not in asr:
+                asr[eng] = bakeoff.engines([eng])[eng]
+            row_r = {"id": r["id"], "language": r.get("language"), **score_reel(r, ws, asr_backend=asr[eng], kappa=kappa, style_lib=style_lib)}
             if pairwise:  # 3b.2: a separate family, kept out of the primary score until it agrees with the owner
                 from reel import claude_call
                 from reel.evalh import pairwise as pw

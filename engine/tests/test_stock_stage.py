@@ -170,7 +170,7 @@ def test_stage_writes_status_and_broll_indexes_both_folders(tmp_path, monkeypatc
 def test_run_args_carry_the_stock_switch(tmp_path, flag):
     from reel.studio.app import _run_args
 
-    args = _run_args(tmp_path, {"input": "/x", "stock": flag})
+    args = _run_args(tmp_path, {"input": "/x", "language": "en", "stock": flag})
     assert ("--stock" in args) is flag and ("--no-stock" in args) is (not flag)  # unticked must say so: on is the default
 
 

@@ -65,14 +65,16 @@ def trim(tl: Timeline, n: int) -> Timeline:
     if caps:
         pages = [p.model_copy(update={"end_f": min(p.end_f, n), "words": [w.model_copy(update={"end_f": min(w.end_f, n)}) for w in p.words if w.start_f < n]})
                  for p in caps.pages if p.start_f < n]
-        caps = caps.model_copy(update={"pages": pages})
+        caps = caps.model_copy(update={"pages": pages, "hidden": [[a, min(b, n)] for a, b in caps.hidden if a < n]})
     ducking = [d.model_copy(update={"regions_f": [[a, min(b, n)] for a, b in d.regions_f if a < n]}) for d in tl.ducking]
     return tl.model_copy(update={
         "duration_f": n, "video": cut(tl.video), "audio": cut(tl.audio), "captions": caps, "ducking": ducking,
         "transitions": [t for t in tl.transitions if t.at_f + t.frames < n],
         "effects": cut(tl.effects, "start_f", "end_f"), "titles": cut(tl.titles, "start_f", "end_f"),
         "flashes": [f for f in tl.flashes if f.at_f + f.frames < n], "pips": cut(tl.pips, "start_f", "end_f"),
-        "graphics": cut(tl.graphics, "start_f", "end_f")})
+        "graphics": cut(tl.graphics, "start_f", "end_f"),
+        "motion": [m.model_copy(update={"boxes": [b.model_copy(update={"end_f": min(b.end_f, n)}) for b in m.boxes if b.start_f < n]})
+                   for m in cut(tl.motion, "start_f", "end_f")]})
 
 
 def choose(ws, option: str) -> dict:

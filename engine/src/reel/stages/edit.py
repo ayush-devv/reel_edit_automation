@@ -288,10 +288,23 @@ def _compile_hash(ctx: StageContext) -> str:
     lv = boundaries.ensure_cache(ctx.ws.root)
     return hash_inputs({f: _fp(ctx, f) for f in ("plan/story.json", "plan/finish.json", "perception/words.json",
                                                  "perception/edges.json", "source/manifest.json", "perception/palette.json",
-                                                 "broll/index.json", "perception/vad.json", "perception/scenes.json")}
+                                                 "broll/index.json", "perception/vad.json", "perception/scenes.json",
+                                                 "perception/faces.json", "perception/speakers.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
-                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries"), "v": VERSION}
-                       | ({"levels": lv} if lv else {}))
+                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion"), "v": VERSION}
+                       | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx))
+
+
+def _sound_mood_key(ctx: StageContext) -> dict:
+    """The house style's sound mood (the motion cues' palette): changing it must re-compile. No style, or one that sets no
+    mood: no key, old hashes unchanged."""
+    from reel import styles
+
+    try:  # the brief the finish pass reads (_house_style_fp)
+        st = styles.for_brief(brief_mod.load_brief(ctx.options.get("brief")) or brief_mod.load_brief(project.brief_path(ctx.ws)))
+    except Exception:  # noqa: BLE001 — an unreadable brief or style fails in the finish pass with a clear error
+        return {}
+    return {"sound_mood": st.sound_mood} if st is not None and st.sound_mood else {}
 
 
 def _logo_source_fp(ctx: StageContext) -> str | None:
@@ -329,14 +342,15 @@ def _compile(ctx: StageContext) -> dict:
     inp = _inputs(ctx)
     story = project.load_json_model(StoryPlan, ctx.ws.path("plan", "story.json"))
     fin = project.load_json_model(FinishPlan, ctx.ws.path("plan", "finish.json"))
-    tl, adapted = compile_for(ctx, inp, story, fin)
+    placed: list[str] = []
+    tl, adapted = compile_for(ctx, inp, story, fin, placed)
     atomic_write_json(ctx.ws.path("timeline", "timeline.json"), tl.model_dump(mode="json"))
     proof = proof_list(tl, story, inp.words)
     atomic_write_json(ctx.ws.path("qa", "proof_list.json"), proof)
-    return {"adapted_tokens": adapted, "proof_words": len(proof), "caption_timing": tl.captions.timing if tl.captions else None, "frames": tl.duration_f, "fps": tl.fps, "clips": len(tl.video), "caption_pages": len(tl.captions.pages if tl.captions else [])}
+    return {"adapted_tokens": adapted, "proof_words": len(proof), **({"motion_moved": placed} if placed else {}), "caption_timing": tl.captions.timing if tl.captions else None, "frames": tl.duration_f, "fps": tl.fps, "clips": len(tl.video), "caption_pages": len(tl.captions.pages if tl.captions else [])}
 
 
-def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tuple[Timeline, list]:
+def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan, placed: list[str] | None = None) -> tuple[Timeline, list]:
     """A finish plan → the timeline the renderers read (brand overrides, proof fixes, caption adaptation). The compile
     stage and the hook preview's alternative look both use it, so a preview is exactly what the full render would be."""
     family, tokens = brief_mod.brand_caption_overrides(inp.brand)
@@ -347,17 +361,42 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tu
     accent = (inp.brand.colors.accent or inp.brand.colors.primary) if inp.brand else None
     tl = compile_timeline(story, fin, inp.words, inp.clips, inp.fps, inp.idx, edges=inp.edges, brand_family=family, brand_tokens=tokens,
                           brand_look=inp.brand.look if inp.brand else None, word_fixes=fixes, brand_accent=accent, brand_logo=logo,
-                          vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None)
+                          vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None,
+                          sound_mood=inp.style.sound_mood if inp.style is not None else None)
     from reel import adapt
 
     pal = _read_json(ctx, "perception", "palette.json") or {}
     palette = [c["hex"] for v in pal.values() for c in (v.get("colors") or [])]
+    before = (tl.captions.tokens.get("emph_color") if tl.captions else None) or "#FFD400"
     tl, adapted = adapt.adapt(tl, ctx.ws.root, palette, locked=set(tokens))
-    if tl.captions and not accent:  # graphics follow the caption emphasis colour that survived adaptation
+    if tl.captions and not accent:  # graphics and motion follow the caption emphasis colour that survived adaptation
         emph = tl.captions.tokens.get("emph_color")
         if emph:
             tl = tl.model_copy(update={"graphics": [g.model_copy(update={"accent": emph}) for g in tl.graphics]})
+            if emph != before:
+                from reel.compile import recolor_accent
+
+                tl = recolor_accent(tl, before, emph)
+    tl, notes = keep_motion_off_heads(ctx, tl)
+    if placed is not None:
+        placed += notes  # what the keep-out moved (the compile stage's meta)
     return tl, adapted
+
+
+def keep_motion_off_heads(ctx: StageContext, tl: Timeline) -> tuple[Timeline, list[str]]:
+    """Motion boxes off the speaker's head (reel.motion.keep_out), from the face spans the overlay will see. Without
+    faces or source media (tests, analyse-only) the boxes stay as compiled."""
+    faces = _faces(ctx)
+    if not tl.motion or not faces:
+        return tl, []
+    try:
+        spans, _shots = overlay.face_spans(tl, ctx.ws.root, faces, None, _read_json(ctx, "perception", "scenes.json"), _speakers(ctx))
+    except FileNotFoundError:
+        return tl, []
+    from reel import motion as mo
+
+    events, notes = mo.keep_out(tl.motion, spans, tl.width, tl.height)
+    return tl.model_copy(update={"motion": events}), notes
 
 
 COMPILE = Stage(name="compile", input_hash=_compile_hash,
@@ -631,7 +670,8 @@ OVERLAY = Stage(name="overlay", input_hash=_overlay_hash, outputs=lambda ctx: [c
 
 def _composite_hash(ctx: StageContext) -> str:
     return hash_inputs({"base": _fp(ctx, "render/base.mov"), "overlay": _fp(ctx, "render/overlay.mov"), "behind": _fp(ctx, "render/behind.mov"),
-                        "matte": _fp(ctx, "render/matte.mkv"), "code": _code_fp("overlay", "mix"), "v": VERSION, "crf": render.CRF})
+                        "matte": _fp(ctx, "render/matte.mkv"), "code": _code_fp("overlay", "mix"), "v": VERSION, "crf": render.CRF,
+                        "vbv": [render.MAXRATE, render.BUFSIZE]})
 
 
 def _composite(ctx: StageContext) -> dict:

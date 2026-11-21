@@ -208,6 +208,31 @@ describe("adjust validation display (FR-8, AC-12)", () => {
     expect(toggle).not.toBeChecked();
   });
 
+  it("New edit requires the spoken language: nothing is sent until one is chosen", async () => {
+    const api = createMockApi();
+    const settings = api.settings.bind(api);
+    api.settings = async () => ({ ...(await settings()), default_brief: {} }); // no default language
+    const sent: Parameters<typeof api.createProject>[0][] = [];
+    api.createProject = async (input) => {
+      sent.push(input);
+      throw new ApiError(500, "stop here");
+    };
+    render(<TestApp api={api} path="/new" />);
+    fireEvent.change(await screen.findByRole("textbox", { name: "Project name *" }, T), { target: { value: "Talk" } });
+    fireEvent.change(screen.getByLabelText(/Or use a file on this Mac/), { target: { value: "/Users/me/talk.mp4" } });
+    expect(screen.queryByRole("radio", { name: "Auto" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /Start edit|Queue edit/ }));
+    expect(await screen.findByText(/Choose the language spoken/, undefined, T)).toBeInTheDocument();
+    expect(sent).toHaveLength(0);
+    fireEvent.click(screen.getByRole("radio", { name: "Hindi" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Product screens" }), { target: { value: "/Users/me/screens" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Yes, originals" }));
+    fireEvent.click(screen.getByRole("button", { name: /Start edit|Queue edit/ }));
+    expect(await screen.findByText(/stop here/, undefined, T)).toBeInTheDocument();
+    expect(sent[0].brief.language).toBe("hi");
+    expect(sent[0].brief.inputs).toEqual({ product_screens: ["/Users/me/screens"], camera_angles: [], camera_originals: true, notes: null });
+  });
+
   it("a cleared gate can be switched to block in the Quality lab (C3)", async () => {
     const api = createMockApi();
     render(<TestApp api={api} path="/studio/quality" />);
@@ -234,7 +259,7 @@ describe("adjust validation display (FR-8, AC-12)", () => {
 
   it("a story check-in shows the plan and finishes the edit on approval (3a.1)", async () => {
     const api = createMockApi();
-    const { id } = await api.createProject({ files: [], name: "Save first", brief: { project: "Save first" } as never, story_checkin: true });
+    const { id } = await api.createProject({ files: [], name: "Save first", brief: { project: "Save first", language: "en" } as never, story_checkin: true });
     let sent: unknown = null;
     const orig = api.answerCheckin.bind(api);
     api.answerCheckin = async (pid, yes, note) => {
@@ -290,7 +315,7 @@ describe("adjust validation display (FR-8, AC-12)", () => {
 
   it("a long recording shows its Clips board and makes the picked reels (G2.2)", async () => {
     const api = createMockApi();
-    const { id } = await api.createProject({ files: [], name: "Podcast ep 4", brief: { project: "Podcast ep 4" } as never, mode: "long" });
+    const { id } = await api.createProject({ files: [], name: "Podcast ep 4", brief: { project: "Podcast ep 4", language: "hinglish" } as never, mode: "long" });
     render(<TestApp api={api} path={`/p/${id}/clips`} />);
     expect(await screen.findByText("Reels found in this recording", undefined, T)).toBeInTheDocument();
     expect(screen.getByText(/Editor's estimate|editor's estimate/)).toBeInTheDocument();

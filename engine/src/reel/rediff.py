@@ -4,7 +4,8 @@ Compares the overlay props that produced the current `overlay.mov` (render/overl
 after a successful render or splice) with the new props. Returns the frame ranges to re-render, or None for "render
 everything" (a global change, no baseline, or so much changed that splicing would not save time).
 
-- Elements with ids (titles, flashes, pips, graphics) match by id; caption pages (no id) match by content.
+- Elements with ids (titles, flashes, pips, graphics, motion) match by id; caption pages (no id) match by content, and
+  caption-hide windows (captions.hidden) by value.
 - An added, removed or changed element marks [start − PAD, end + PAD] (entry/exit animations).
 - Closure: anything that overlaps a marked range joins it (graphics avoid each other; captions avoid graphics), and a
   changed caption page pulls in its neighbours (back-to-back pages shape each other's entry and exit).
@@ -17,7 +18,7 @@ import json
 PAD_F = 12
 GLOBAL_KEYS = ("fps", "width", "height", "duration_f", "faces", "safe", "layer")
 CAPTION_GLOBAL = ("family", "tokens", "script", "timing")
-ID_LISTS = ("titles", "flashes", "pips", "graphics")
+ID_LISTS = ("titles", "flashes", "pips", "graphics", "motion")
 MAX_SHARE = 0.6  # re-rendering more than this share of the reel is not worth a splice
 
 
@@ -55,7 +56,13 @@ def changed_elements(old: dict | None, new: dict) -> list[tuple[int, int]] | Non
     op, np_ = oc.get("pages") or [], nc.get("pages") or []
     okeys, nkeys = {_key(p) for p in op}, {_key(p) for p in np_}
     out += [_span(p) for p in op if _key(p) not in nkeys] + [_span(p) for p in np_ if _key(p) not in okeys]
-    return _merge(out)
+    return _merge(out + _hidden_changes(oc, nc))
+
+
+def _hidden_changes(oc: dict, nc: dict) -> list[tuple[int, int]]:
+    """Caption-hide windows (motion elements that show the line instead) added or removed."""
+    oh, nh = {tuple(w) for w in oc.get("hidden") or []}, {tuple(w) for w in nc.get("hidden") or []}
+    return sorted((int(a), int(b)) for a, b in oh ^ nh)
 
 
 def changed_ranges(old: dict | None, new: dict) -> list[tuple[int, int]] | None:
@@ -88,6 +95,7 @@ def changed_ranges(old: dict | None, new: dict) -> list[tuple[int, int]] | None:
                     qa, qb = _span(q)
                     if qa - b <= PAD_F and a - qb <= PAD_F:
                         marked.append((qa, qb))
+    marked += _hidden_changes(oc, nc)
 
     if not marked:
         return []

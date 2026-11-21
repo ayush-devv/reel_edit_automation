@@ -2,7 +2,8 @@
 
 Finish elements are bound to story item ids (punch-ins, SFX, b-roll, effects, graphics, holds, speeds,
 transitions). Dropping a line orphans them, so code drops them too and says how many; a reorder keeps every binding.
-Whole-reel graphics (progress bar, logo) move to the new first item. The result still goes through
+Whole-reel graphics (progress bar, logo) move to the new first item. Motion elements (a group spans item … to_item) are
+kept while their lines still run back to back in the same order, and rebound when a line splits. The result still goes through
 `validate_story` (with a Clip Factory window) and `validate_finish`; when the finish no longer fits (for example a
 CTA card that must sit on the last line), the caller refuses and suggests asking the Editor instead.
 """
@@ -83,8 +84,14 @@ def reorder(story: StoryPlan, fin: FinishPlan, order: list[str]) -> tuple[StoryP
     jl = [c for c in fin.jl_cuts if c.item in after and before.get(c.item) == after[c.item]]
     if len(jl) != len(fin.jl_cuts):
         counts["jl_cuts"] = len(fin.jl_cuts) - len(jl)
+    # a motion element keeps its lines only while they still run back to back in the same order (a group = item … to_item)
+    from reel.compile import group_items
+
+    motion = [m for m in fin.motion if (span := group_items(story, m.item, m.to_item)) and span == group_items(new_story, m.item, m.to_item)]
+    if len(motion) != len(fin.motion):
+        counts["motion"] = len(fin.motion) - len(motion)
     new_fin = fin.model_copy(update={
-        "jl_cuts": jl,
+        "jl_cuts": jl, "motion": motion,
         "punch_ins": keep_bound("punch_ins", fin.punch_ins), "speeds": keep_bound("speeds", fin.speeds),
         "holds": keep_bound("holds", fin.holds), "sfx": keep_bound("sfx", fin.sfx), "broll": keep_bound("broll", fin.broll),
         "effects": keep_bound("effects", fin.effects), "graphics": graphics, "transitions": transitions,
@@ -160,7 +167,23 @@ def cut_words(story: StoryPlan, fin: FinishPlan, item_id: str, remove: list[list
             sfx.append(c.model_copy(update={"item": part_of(c.word)}))
         else:
             counts["sfx"] = counts.get("sfx", 0) + 1
+    # motion: `item` / `to_item` move to the parts that hold from_word / to_word (one element can now span two parts: a
+    # group); an element whose anchor or reveal word was cut is dropped
+    from reel.compile import group_items
+
+    motion = []
+    for m in fin.motion:
+        if item_id not in group_items(story, m.item, m.to_item):
+            motion.append(m)
+            continue
+        if any(w in gone for w in (m.from_word, m.to_word, *m.reveal_words)):
+            counts["motion"] = counts.get("motion", 0) + 1
+            continue
+        first = part_of(m.from_word) if m.item == item_id else m.item
+        last = part_of(m.to_word) if (m.to_item or m.item) == item_id else m.to_item
+        motion.append(m.model_copy(update={"item": first, "to_item": "" if last == first else last}))
     new_fin = fin.model_copy(update={
+        "motion": motion,
         "punch_ins": rebind("punch_ins", fin.punch_ins, "at_word"),
         "broll": rebind("broll", fin.broll, "from_word", "to_word"),
         "effects": rebind("effects", fin.effects, "from_word", "to_word"),

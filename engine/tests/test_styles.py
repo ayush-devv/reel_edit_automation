@@ -183,6 +183,34 @@ def test_finish_context_has_the_house_style_and_the_editor_must_fix_locked_field
     assert decide.load_inputs(ws).style.name == "finance-explainer"
 
 
+def test_list_tips_style_loads_and_its_rules_and_examples_reach_the_finish_context(tmp_path):
+    import re
+
+    from reel import motion as mo
+    from reel import project
+    from reel.schemas.plan import MotionKind, StoryPlan
+
+    st = styles.load("list-tips")
+    assert st.sound_mood == "energetic" and st.hook_title == "none" and st.graphic_styles == {"number_tiles": "tracker"}
+    assert {k.value for k in MotionKind} <= set(st.graphic_kinds)  # the whole kit is allowed
+    examples = [r for r in st.editor_rules if r.startswith("Said → shown")]
+    assert 4 <= len(examples) <= 6
+    for ic in re.findall(r"\b(?:lucide|ph|noto):[a-z0-9-]+", " ".join(st.editor_rules)):  # every icon the examples name exists
+        assert mo.icon_uri(ic), ic
+    assert mo.icon_uri("✅")  # the emoji an example bursts
+    ws = _project(tmp_path)
+    bp = tmp_path / "brief.json"
+    bp.write_text(json.dumps({"project": "p1", "style": "list-tips"}))
+    inp = decide.load_inputs(ws, str(bp))
+    ctx = decide.finish_pack(inp, project.load_json_model(StoryPlan, ws.path("plan", "story.json")))
+    assert "# House style (follow this): `list-tips`" in ctx and '"sound_mood": "energetic"' in ctx
+    assert all(r in ctx for r in st.editor_rules)
+    for kind in mo.KINDS:  # each kind's line: what it draws, when to use it, its limits
+        line = next(ln for ln in ctx.splitlines() if ln.strip().startswith(f"- `{kind}`"))
+        assert "—" in line, kind
+    assert "one designed accent" in ctx and "don't add SFX for them" in ctx
+
+
 def test_finish_pass_resumes_until_the_locked_style_is_followed(tmp_path):
     from reel import claude_call
 

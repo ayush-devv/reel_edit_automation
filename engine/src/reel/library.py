@@ -425,6 +425,17 @@ def sfx_menu(sfx: dict[str, dict], per_category: int = 6) -> dict[str, list[dict
     return menu
 
 
+def sfx_palettes(sfx: dict[str, dict]) -> dict[str, dict[str, list[dict]]]:
+    """Mood-tagged sounds (reel.sfx_synth) as mood → role → entries, roles in motion order, notes rising in pitch."""
+    from reel.sfx_synth import ROLES
+
+    out: dict[str, dict[str, list[dict]]] = {}
+    for e in sorted(sfx.values(), key=lambda e: (e.get("pitch_hz") or 0, e.get("name", ""), e["id"])):
+        if e.get("mood") and e.get("role") in ROLES:
+            out.setdefault(e["mood"], {}).setdefault(e["role"], []).append(e)
+    return {m: {r: out[m][r] for r in ROLES if r in out[m]} for m in sorted(out)}
+
+
 def credit_lines(tl, idx=None) -> list[str]:
     """Attribution the post must carry for the music/SFX a timeline uses (CC BY tracks); [] when all
     assets are owned, CC0 or royalty-free without attribution. One block per asset, in timeline order."""

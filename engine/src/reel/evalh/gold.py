@@ -146,8 +146,9 @@ def score_workspace(ws, gold: Gold, *, heard_ours: list[RawWord], ours_cuts: int
     return score, detail
 
 
-def load_gold(final: Path, raw: WordTable, backend, cache: Path) -> Gold:
-    """Transcribe + scene-detect the owner's final once (cached next to the eval run)."""
+def load_gold(final: Path, raw: WordTable, backend, cache: Path, *, language: str | None = None) -> Gold:
+    """Transcribe + scene-detect the owner's final once (cached next to the eval run). `language`: the Whisper code
+    (the harness passes the manifest's; None only for callers that have none)."""
     from reel.perception import visual
     from reel.perception.audio import extract_wav
     from reel.probe import probe
@@ -155,7 +156,7 @@ def load_gold(final: Path, raw: WordTable, backend, cache: Path) -> Gold:
     if cache.exists():
         d = json.loads(cache.read_text())
         return Gold(set(d["kept"]), d["order"], set(d["hook"]), d["cuts_per_min"], d["duration_s"])
-    words, _ = backend.transcribe(extract_wav(final, cache.with_suffix(".wav")), None, None)
+    words, _ = backend.transcribe(extract_wav(final, cache.with_suffix(".wav")), language, None)
     g = gold_from_final(raw, words, len(visual.scene_cuts(final)), probe(final).duration_s)
     cache.parent.mkdir(parents=True, exist_ok=True)
     cache.write_text(json.dumps({"kept": sorted(g.kept), "order": g.order, "hook": sorted(g.hook), "cuts_per_min": g.cuts_per_min,

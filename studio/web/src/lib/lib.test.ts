@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ProjectSummary } from "../api/types";
 import { validateAdjust } from "./adjust";
-import { EMPTY_FORM, formErrors, toBrief } from "./brief";
+import { EMPTY_FORM, formErrors, templateToForm, toBrief } from "./brief";
 import { parseNotes } from "./notes";
 import { screenFiles } from "./pendingFiles";
 import { badgeOf, sortByAttention } from "./status";
@@ -92,12 +92,27 @@ describe("validateAdjust (FR-8)", () => {
 });
 
 describe("brief form → engine Brief", () => {
-  it("sends only Brief keys, auto language as null, deliverables as ids", () => {
-    const b = toBrief({ ...EMPTY_FORM, name: "Glow", language: "auto", genre: "genre.testimonial", mustKeep: "line one\n\nline two", vocabulary: "DearMa, niacinamide", square: true });
-    expect(b).toMatchObject({ project: "Glow", language: null, genre_hint: "genre.testimonial", must_keep_lines: ["line one", "line two"], vocabulary: ["DearMa", "niacinamide"], deliverables: ["square"], target_length_s: [15, 60] });
+  it("sends only Brief keys, the chosen language, deliverables as ids", () => {
+    const b = toBrief({ ...EMPTY_FORM, name: "Glow", language: "hinglish", genre: "genre.testimonial", mustKeep: "line one\n\nline two", vocabulary: "DearMa, niacinamide", square: true });
+    expect(b).toMatchObject({ project: "Glow", language: "hinglish", genre_hint: "genre.testimonial", must_keep_lines: ["line one", "line two"], vocabulary: ["DearMa", "niacinamide"], deliverables: ["square"], target_length_s: [15, 60] });
     expect(Object.keys(b)).not.toContain("genre");
     expect(formErrors({ ...EMPTY_FORM })).toHaveProperty("name");
     expect(formErrors({ ...EMPTY_FORM, name: "x", minLen: "60", maxLen: "30" })).toHaveProperty("maxLen");
+  });
+
+  it("sends the extra inputs block only when something is given", () => {
+    expect(toBrief({ ...EMPTY_FORM, name: "x", language: "en" })).not.toHaveProperty("inputs");
+    const b = toBrief({ ...EMPTY_FORM, name: "x", language: "en", productScreens: " /a/screens \n\nhttps://x.test/demo.mp4", cameraAngles: "/v/A\n/v/B", cameraOriginals: "no", inputNotes: " B starts late " });
+    expect(b.inputs).toEqual({ product_screens: ["/a/screens", "https://x.test/demo.mp4"], camera_angles: ["/v/A", "/v/B"], camera_originals: false, notes: "B starts late" });
+    expect(toBrief({ ...EMPTY_FORM, name: "x", language: "en", cameraOriginals: "yes" }).inputs).toEqual({ product_screens: [], camera_angles: [], camera_originals: true, notes: null });
+  });
+
+  it("requires the spoken language (never auto-detected); an old 'auto' template must choose again", () => {
+    expect(EMPTY_FORM.language).toBe("");
+    expect(formErrors({ ...EMPTY_FORM, name: "x" })).toHaveProperty("language");
+    expect(formErrors({ ...EMPTY_FORM, name: "x", language: "hi" })).not.toHaveProperty("language");
+    expect(templateToForm({ language: "auto", tone: "warm" })).toMatchObject({ language: "", tone: "warm" });
+    expect(templateToForm({ language: "en" }).language).toBe("en");
   });
 });
 

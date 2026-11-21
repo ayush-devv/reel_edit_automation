@@ -162,6 +162,11 @@ def punch_cap_note(inp: Inputs) -> str:
     return f" This footage allows at most {min(caps):.2f}: the engine caps larger punch-ins (the source has too few pixels)." if caps else ""
 
 
+def project_brief(inp: Inputs) -> brief_mod.Brief | None:
+    """The run's brief, else the one saved in the project (revise runs may not pass it)."""
+    return inp.brief or brief_mod.load_brief(project.brief_path(inp.ws))
+
+
 def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     lines = ["# What the renderer can do in this build", "",
              "- Colour: pick a look + strength (0.3–0.6 typical; `none` keeps the corrected footage).",
@@ -201,7 +206,30 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "Emoji: one standard emoji (country flags and keycaps are not available).",
              "  Rules (pro motion design): sentence case, short claims without a full stop; two cards in a row never share size, entry and position; "
              "one style direction per creator — keep the same graphic styles across a reel; graphics never sit on the face or the captions.",
-             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", ""]
+             "- Motion track (`motion`, default none; kit elements on words, `band` upper | center | lower; a list built across lines is one group: "
+             "`item` = its first line, `to_item` = its last, else \"\"; fill every field, unused ones \"\" / [] / 0 / false; `hide_caption` only on kinetic_stack):",
+             "  - `kinetic_stack` (`text` = 1–4 key words, built word by word from from_word — `reveal_words` [] or one word per stack word; auto-fitted "
+             "to the band; `hide_caption` true, it replaces the caption line; `color_role` colours the last word) — show a line's key idea instead of captioning it;",
+             "  - `number_tiles` (`items` = 2–5 short labels, `reveal_words` = the word where each point starts; band lower | center) — each tile pops on "
+             "its word and docks into a tracker at the top that fills through the list until to_word; one list at a time;",
+             "  - `keyword_swap` (from_word = to_word = one caption word; `face` script | serif | condensed | display; `color_role` problem | answer | neutral) "
+             "— the line's key word changes typeface; 1–4 per reel.",
+             "  - `icon_pop` (`icon` = an id from the Icon menu below, exactly as written, or one emoji; `text` = optional label of ≤ 3 words) — "
+             "the icon pops on from_word, when its noun is spoken; at most one per line, never a decoration without a noun;",
+             "  - `mark` (`mark` highlight | strike | underline | circle | box; `text` = the word(s) marked; `color_role` problem for a strike) — a hand-drawn "
+             "stroke as from_word is said: with one word of a kinetic_stack in the same band during its span it draws on that stack word, else it shows "
+             "its own 1–4 words in its band; for jokes, contrasts and the answer, 1–3 per reel;",
+             "  - `orbit_ring` (`text` = 1–2 centre words, `items` = 0–6 Icon menu ids orbiting (else `count` dots, 0 = 3); style \"face\": around the speaker's "
+             "face instead, band center, text \"\") — when a line names several things that belong together; a designed accent;",
+             "  - `path_trail` (`text` = 1–4 words, `reveal_words` [] or one per word) — a glowing dot runs along a curve and the words fade up behind it: "
+             "a line that moves from one state to another (boring → exciting); a designed accent;",
+             "  - `burst` (`count` 3–24; `icon` = emoji or icon id, \"\" = stars; `text` = optional 1–2 centre words) — particles fly out and lock into a ring "
+             "on a win, a result or the payoff; a designed accent.",
+             "  Limits: one element per band at a time; nothing in the top band during the hook title or a top-band graphic; at most one designed accent "
+             "(ring, trail or burst) per 10 s; at most 12 elements per reel, with plain beats between them. Sound comes with the motion: the engine adds a "
+             "cue for each move from the style's sound palette (a note per tile, rising; a scratch per mark; a whoosh per dock), so don't add SFX for them.",
+             "- Captions: kinetic captions in the family you choose, with your emphasis words; a brand kit overrides family/tokens.", "",
+             brief_mod.inputs_line(project_brief(inp)), ""]
     if inp.brand:
         lines += ["# Brand kit (overrides your token choices)", "", json.dumps(inp.brand.model_dump(exclude_none=True), indent=1, ensure_ascii=False), ""]
     from reel.color import LOOKS
@@ -214,12 +242,23 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
                      f"tokens you may override: {', '.join(sorted((f.get('tokens') or {}).keys()))}")
     lines.append("")
     lines += ["## SFX library (pick by id; a handful per reel — ~8 reads as designed, ~20 as generic)", ""]
-    menu = library.sfx_menu(_allowed(inp.idx, inp.idx.sfx))
+    sfx = _allowed(inp.idx, inp.idx.sfx)
+    menu = library.sfx_menu(sfx)
     if not menu:
         lines += ["Empty — use none.", ""]
     for cat, items in menu.items():
-        lines.append(f"- **{cat}**: " + ", ".join(f"`{e['id']}` {e.get('name', '')} ({e['duration_ms']} ms, peak at {e['peak_ms']} ms)" for e in items))
+        lines.append(f"- **{cat}**: " + ", ".join(f"`{e['id']}` {e.get('name', '')} ({e['duration_ms']} ms, peak at {e['peak_ms']} ms"
+                                                   + (f"; {' '.join(e['tags'])}" if e.get("tags") else "") + ")" for e in items))
     lines.append("")
+    if palettes := library.sfx_palettes(sfx):
+        from reel.sfx_synth import ROLE_USE
+
+        lines += ["### Sound palettes by mood (pick the palette that fits this reel's mood and put each sound on a visible moment)", "",
+                  "Roles: " + "; ".join(f"{r} = {u}" for r, u in ROLE_USE.items()) + ". Each sound's peak lands on its anchor (a rise builds up to it, a whoosh swells through it).", ""]
+        for mood, roles in palettes.items():
+            lines.append(f"- **{mood}**: " + "; ".join(f"{role} " + ", ".join(f"`{e['id']}` " + (e.get("pitch") or f"{e['duration_ms'] / 1000:g} s") for e in es)
+                                                       for role, es in roles.items()))
+        lines.append("")
     lines += _library("Music library (bed starts so a beat lands on the first cut; ducked under speech; a track with drop_ms "
                       "is started so its drop lands exactly as the hook ends — a lift into the body of the reel)",
                       _allowed(inp.idx, inp.idx.music), ("title", "mood", "energy", "bpm", "feel", "duration_ms", "drop_ms"))
@@ -235,6 +274,11 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
         lines.append(f"- `{lid}` {a.get('name', '')} — {a.get('description', '')} ({a.get('duration_ms', 0) / 1000:.1f} s, {a.get('aspect', '?')}; "
                      f"tags: {', '.join(a.get('tags', [])[:6])}; {a.get('source', '')})")
     lines.append("")
+    from reel import icons
+
+    menu_ids = icons.menu(talk)  # real ids named after this talk's nouns (an id not in the sets fails validation)
+    lines += ["## Icon menu (for the motion icon pops, orbit ring items and burst icons: use these ids exactly; one standard emoji also works)", ""]
+    lines += [", ".join(f"`{i}`" for i in menu_ids) if menu_ids else "Empty — the icon sets are not installed; use one standard emoji.", ""]
     lines += ["## B-roll (cutaways over the voice; `full` replaces the picture, `pip` = picture-in-picture card). "
               "Ranked by how well each clip's description matches your kept lines; “suits” names the lines it fits best.", ""]
     from reel.broll import usable
@@ -302,20 +346,49 @@ class Decision:
     warnings: list[Issue]
 
 
+def _attempt_record(plan: BaseModel | None, issues: list[Issue]) -> dict:
+    """One validator pass over a returned plan: its error codes and, for a finish plan, how many motion elements passed."""
+    errs = errors(issues)
+    rec: dict = {"ok": plan is not None and not errs, "errors": sorted(f"{i.code}@{i.path}" for i in errs)}
+    motion = getattr(plan, "motion", None)
+    if isinstance(motion, list):
+        bad = {i.path.split(".")[0] for i in errs if i.path.startswith("motion[")}
+        rec["motion"] = {"elements": len(motion), "failed": len(bad), "kinds": sorted({getattr(m.kind, "value", m.kind) for m in motion})}
+    return rec
+
+
+def _log_validation(ws: Workspace, label: str, attempts: list[dict], cost: float) -> None:
+    """log/validation.jsonl: per decision, every validator pass and the revise rounds it took (the trial's pass rate)."""
+    first = attempts[0]
+    rec = {"label": label, "passed_first": first["ok"], "revise_rounds": len(attempts) - 1, "ok": attempts[-1]["ok"],
+           "cost_usd": round(cost, 4), "attempts": attempts}
+    if "motion" in first and first["motion"]["elements"]:
+        mo_ = first["motion"]
+        rec["motion_pass_rate_first"] = round(1 - mo_["failed"] / mo_["elements"], 3)
+    p = ws.path("log", "validation.jsonl")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
 def decide(caller: Caller, ws: Workspace, *, label: str, prompt: str, model: type[BaseModel], persona: Path, effort: str,
            check: Callable[[BaseModel], list[Issue]], resume: str | None = None) -> Decision:
     sch = schema(model)
     log_file = ws.path("log", "runs.jsonl")
     res = caller(prompt, sch, cwd=ws.root, persona_file=persona, effort=effort, resume=resume, log_file=log_file, label=label)
     calls, cost = 1, res.cost_usd or 0.0
+    attempts: list[dict] = []
     for attempt in range(MAX_RETRIES + 1):
         plan, issues = _parse(model, res.data)
         if plan is not None:
             issues = check(plan)
+        attempts.append(_attempt_record(plan, issues))
         if plan is not None and not errors(issues):
+            _log_validation(ws, label, attempts, cost)
             return Decision(plan, res.session_id, calls, round(cost, 4), issues)
         if attempt == MAX_RETRIES:
             atomic_write_json(ws.path("plan", f"{label}_issues.json"), {"data": res.data, "issues": [i.as_dict() for i in issues]})
+            _log_validation(ws, label, attempts, cost)
             raise DecisionError(f"{label}: plan still invalid after {MAX_RETRIES} fixes — see plan/{label}_issues.json")
         fix = ("The engine rejected your plan. Fix every error below (each has a `fix`) and return the complete corrected plan.\n\n"
                + _issues_json(errors(issues)))
@@ -375,6 +448,10 @@ def _check_finish(inp: Inputs, story: StoryPlan):
             if t.type.value not in RENDERABLE_TRANSITIONS:
                 issues.append(Issue("not_renderable", f"transitions[{n}].type", f"'{t.type.value}' transitions are not available in this build.",
                                     "Remove it; use a hard cut (empty transitions)."))
+        if fin.motion:  # list labels pop on the speaker's own shot, not on a reaction cutaway
+            from reel.validate import validate_motion_shots
+
+            issues += validate_motion_shots(fin, story, inp.words, inp.scenes)
         if fin.jl_cuts and not errors(issues):
             issues += jl_issues(inp, story, fin)
         return issues
@@ -422,6 +499,7 @@ def finish_pass(inp: Inputs, caller: Caller = claude_call.call) -> dict:
     ws = inp.ws
     story = project.load_json_model(StoryPlan, ws.path("plan", "story.json"))
     knowledge.write_library(ws)
+    atomic_write_json(ws.path("inputs.json"), brief_mod.inputs_record(project_brief(inp)))  # which extra inputs the brief gave
     atomic_write_bytes(ws.path("context", "finish_context.md"), finish_pack(inp, story).encode())
     from reel import adjustments
 

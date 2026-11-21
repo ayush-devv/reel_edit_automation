@@ -133,9 +133,10 @@ def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: 
     return {"top": default, "size": TITLE_SIZES[-1], "face_overlap": bool(eyes)}
 
 
-def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
-                speakers: dict | None = None) -> dict:
-    """Overlay props. Face spans are per shot (camera cuts and speaker switches inside a clip get their own framing)."""
+def face_spans(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
+               speakers: dict | None = None) -> tuple[list[dict], list[tuple]]:
+    """(face spans in OUTPUT coordinates, one per shot: {start_f, end_f, box | boxes, text, …}, shot spans for mapping
+    source points). Camera cuts and speaker switches inside a clip get their own span."""
     fps = tb.parse_rate(tl.fps)
     spans, sizes = [], {}
     shot_spans = []  # (start_f, end_f, shot, src_w, src_h) for mapping source points to the output frame
@@ -171,6 +172,14 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             if end > start:
                 spans.append({"start_f": start, "end_f": end, "box": box, "text": zones})
                 shot_spans.append((start, end, shot, sw_, sh_))
+    return spans, shot_spans
+
+
+def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
+                speakers: dict | None = None) -> dict:
+    """Overlay props. Face spans are per shot (camera cuts and speaker switches inside a clip get their own framing)."""
+    fps = tb.parse_rate(tl.fps)
+    spans, shot_spans = face_spans(tl, root, faces, ocr, scenes, speakers)
     d = tl.model_dump(mode="json")
     from reel import emoji
 
@@ -197,11 +206,20 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             meta = lib.get(g["uri"])
             g["data"] = lottie.load_for_render(meta, g.get("accent")) if meta else None
     d["graphics"] = [g for g in d["graphics"] if (g["kind"] != "emoji_pop" or g["uri"]) and (g["kind"] != "lottie" or g.get("data"))]
+    if d.get("motion"):  # motion icons as data: URIs (no network at render): line icons white, a burst's in the accent
+        from reel.motion import icon_uri
+
+        for m in d["motion"]:
+            if m["kind"] in ("icon_pop", "burst") and m["icon"]:
+                m["uri"] = icon_uri(m["icon"], m["accent"] if m["kind"] == "burst" else "#FFFFFF") or ""
+            if m["kind"] == "orbit_ring":
+                m["uris"] = [u for u in (icon_uri(i) for i in m["items"]) if u]
     for t in d["titles"]:
         if t.get("layer") != "behind":  # the behind-the-subject title is meant to sit behind the head
             t.update(title_layout(t, spans, tl.width, tl.height))
     return {"fps": float(fps), "width": tl.width, "height": tl.height, "duration_f": tl.duration_f,
-            "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE}
+            "captions": d["captions"], "titles": d["titles"], "flashes": d["flashes"], "pips": d["pips"], "graphics": d["graphics"], "faces": spans, "safe": SAFE,
+            **({"motion": d["motion"]} if d.get("motion") else {})}  # absent when empty: props without motion are unchanged
 
 
 def stack_geo(shots: list, src_w: int, src_h: int, out_w: int, out_h: int) -> dict | None:
@@ -247,6 +265,16 @@ def source_point_to_output(shot, src_w: int, src_h: int, out_w: int, out_h: int,
     return round(min(1.0, max(0.0, (x * sw - cx0) / out_w)), 4), round(min(1.0, max(0.0, (y * sh - cy0) / out_h)), 4)
 
 
+def render_env(environ: dict | None = None) -> dict:
+    """Environment for the Remotion subprocess. Remotion downloads its headless Chrome on first use; behind a TLS-inspecting
+    proxy Node needs the proxy's CA bundle, so NODE_EXTRA_CA_CERTS is kept, or taken from SSL_CERT_FILE when only that is set."""
+    env = {**(os.environ if environ is None else environ), "REMOTION_DISABLE_TELEMETRY": "1"}
+    ca = env.get("SSL_CERT_FILE")
+    if not env.get("NODE_EXTRA_CA_CERTS") and ca and Path(ca).is_file():
+        env["NODE_EXTRA_CA_CERTS"] = ca
+    return env
+
+
 def render_overlay(props: dict, out: Path, *, timeout_s: int = 1800, public_dir: Path | None = None,
                    frames: tuple[int, int] | None = None) -> dict:
     """`frames` = (first, last) inclusive renders only that window (behind-the-subject titles)."""
@@ -258,9 +286,9 @@ def render_overlay(props: dict, out: Path, *, timeout_s: int = 1800, public_dir:
     tmp = tmp_path_for(out)
     cmd = [str(REMOTION_BIN), "render", "src/index.ts", "Overlay", str(tmp), f"--props={props_file}",
            "--codec=prores", "--prores-profile=4444", "--pixel-format=yuva444p10le", "--image-format=png",
-           "--log=error", "--overwrite"] + ([f"--public-dir={public_dir}"] if public_dir else []) \
+           "--gl=angle", "--log=error", "--overwrite"] + ([f"--public-dir={public_dir}"] if public_dir else []) \
         + ([f"--frames={frames[0]}-{frames[1]}"] if frames else [])
-    env = {**os.environ, "REMOTION_DISABLE_TELEMETRY": "1"}
+    env = render_env()
     t0 = time.time()
     import subprocess
 

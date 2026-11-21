@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from fractions import Fraction
 
 from reel import boundaries
+from reel import motion as mo
 from reel import timebase as tb
 from reel.assets import Indexes
 from reel.boundaries import Levels
@@ -32,7 +33,10 @@ from reel.schemas.timeline import (
     Grade,
     PipEvent,
     Keyframe,
+    MotionBox,
+    MotionEvent,
     Provenance,
+    StackMark,
     Timeline,
     TitleEvent,
     TransitionEvent,
@@ -92,8 +96,9 @@ def empty_finish(family: str = "bold_pop") -> FinishPlan:
 
 def _digest(model) -> str:
     d = model.model_dump(mode="json")
-    if d.get("jl_cuts") == []:  # a plan without split edits digests as it did before the field existed
-        d.pop("jl_cuts")
+    for k in ("jl_cuts", "motion"):  # a plan without split edits / motion digests as it did before the field existed
+        if d.get(k) == []:
+            d.pop(k)
     return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -609,6 +614,10 @@ def proof_list(tl: Timeline, story: StoryPlan, words: WordTable) -> list[dict]:
             t = float(Fraction(f) / fps)
             why = ", ".join(r for r, flag in (("unconfirmed name", w.vocab_suspect), ("low confidence", w.low_conf), ("timing", w.suspect)) if flag)
             entry = {"i": w.i, "text": w.text, "suggestion": w.vocab_suggestion, "frame": f, "at": f"{int(t // 60)}:{t % 60:05.2f}", "why": why}
+            shown = [m.id for m in tl.motion if m.start_f <= f < m.end_f
+                     and _bare(w.text) in {_bare(tok) for s in (m.text, *m.items) for tok in s.split()}]
+            if shown:  # the word is also on screen in motion text (a kinetic stack, a tile): a fix there is the Editor's
+                entry["motion"] = shown
             if w.vocab_suspect and not (w.low_conf or w.suspect):
                 key = _bare(w.text)
                 if key in first_name:
@@ -728,6 +737,169 @@ def add_beat_pulses(video: list[VideoClip], meta: dict, offset_us: int, total_f:
     return added
 
 
+def merge_windows(ws: list[list[int]]) -> list[list[int]]:
+    """Half-open [start, end) frame windows, sorted, overlapping or touching ones merged."""
+    out: list[list[int]] = []
+    for a, b in sorted(w for w in ws if w[1] > w[0]):
+        if out and a <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], b)
+        else:
+            out.append([a, b])
+    return out
+
+
+def group_items(story: StoryPlan, item: str, to_item: str) -> list[str]:
+    """The story items a motion element spans, in output order: `item` alone, or `item` … `to_item` (a group)."""
+    order = [it.id for it in story.items]
+    if item not in order:
+        return []
+    k0 = order.index(item)
+    k1 = order.index(to_item) if to_item in order else k0
+    return order[k0:max(k0, k1) + 1]
+
+
+def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, total: int,
+                  width: int, height: int, accent: str, base_color: str) -> tuple[list[MotionEvent], list[list[int]]]:
+    """FinishPlan.motion → (MotionEvents, caption-hide windows). Frames come from the words through the same word →
+    output-frame map as the captions; a group's words map through the item that holds them. Every frame the kit animates on
+    (reveals, docks) is computed here, and so is every box it may paint in (the QA masks read them)."""
+    items = {it.id: it for it in story.items}
+    sec = lambda us: tb.us_to_frame(us, fps, mode="ceil")  # noqa: E731
+    events: list[MotionEvent] = []
+    hidden: list[list[int]] = []
+    on_stack: list[tuple] = []  # marks drawn on a kinetic_stack's word: lowered into that stack's event below
+    for m in finish.motion:
+        k = m.kind.value
+        if k in mo.CAPTION_KINDS:
+            continue
+        target = mark_target(m, finish.motion, story)
+        if target is not None:
+            on_stack.append((m, *target))
+            continue
+        ids = group_items(story, m.item, m.to_item) or [m.item]
+
+        def frame(w: int, end: bool = False, ids=ids) -> int:
+            it = next((i for i in ids if items[i].word_start <= w <= items[i].word_end), ids[0])
+            return word_out_frame(by[w], it, end=end)
+
+        start = frame(m.from_word)
+        end = max(start + sec(mo.MIN_US.get(k, 1_000_000)), frame(m.to_word, end=True))
+        reveal = [frame(w) for w in m.reveal_words]
+        dock: list[int] = []
+        band = mo.band_rect(m.band.value, width, height)
+        boxes = [(start, end, band)]
+        if k in mo.REVEALS and not reveal:  # text built word by word: an even build from from_word
+            step = max(1, tb.us_to_frame(mo.REVEALS[k], fps))
+            reveal = [start + n * step for n in range(len(mo.stack_words(m.text)))]
+        if k == "path_trail" and reveal:  # the dot runs on past the last word, then the line reads a beat
+            end = max(end, reveal[-1] + sec(mo.TIMING_MS["trail_tail"] * 1000) + sec(mo.MIN_US["kinetic_stack"]))
+        if k == "orbit_ring" and m.style == "face":
+            boxes = [(start, end, mo.face_zone(width, height))]
+        if k == "number_tiles" and reveal:
+            hold, fly = sec(mo.TILE_HOLD_US), sec(mo.DOCK_US)
+            for n, r in enumerate(reveal):
+                nxt = reveal[n + 1] if n + 1 < len(reveal) else None
+                d = r + hold if nxt is None else min(r + hold, nxt - fly - mo.DOCK_LEAD_F)
+                dock.append(max(r + 1, d))
+            end = max(end, dock[-1] + fly + sec(mo.MIN_US["kinetic_stack"]))  # the tracker reads a beat after the last dock
+            upper = mo.band_rect("upper", width, height)
+            flight = (min(band[0], upper[0]), upper[1], max(band[2], upper[2]), band[3])
+            boxes = [(min(start, reveal[0]), dock[-1] + fly, band), (dock[0], end, upper)] + [(d, d + fly + 1, flight) for d in dock]
+        end = min(end, total)
+        boxes = [MotionBox(start_f=a, end_f=min(b, end), **mo.norm_box(r, width, height)) for a, b, r in boxes if a < min(b, end)]
+        events.append(MotionEvent(id=m.id, kind=k, start_f=start, end_f=end, band=m.band.value, style=m.style, text=m.text.strip(),
+                                  items=[s.strip() for s in m.items], reveal_f=reveal, dock_f=dock, icon=m.icon.strip(), mark=m.mark,
+                                  color=mo.color_of(m.color_role, accent, base_color), accent=accent, count=m.count, boxes=boxes,
+                                  hero=k == "kinetic_stack" and bool(story.items) and (ids[0] == story.items[0].id or ids[-1] == story.items[-1].id)))
+        if m.hide_caption:
+            hidden.append([start, end])
+    stacks = {ev.id: ev for ev in events}
+    for m, stack, word in on_stack:
+        ev = stacks.get(stack.id)
+        ids = group_items(story, m.item, m.to_item) or [m.item]
+        it = next((i for i in ids if items[i].word_start <= m.from_word <= items[i].word_end), ids[0])
+        at = word_out_frame(by[m.from_word], it)
+        if ev is None or at >= ev.end_f:
+            continue
+        mark = StackMark(id=m.id, word=word, at_f=at, mark=m.mark, color=mo.color_of(m.color_role, accent, base_color))
+        stacks[stack.id] = ev.model_copy(update={"marks": [*ev.marks, mark]})
+    return [stacks[ev.id] for ev in events], merge_windows(hidden)
+
+
+def span_words(story: StoryPlan, m) -> list[int]:
+    """The words a motion element spans, in output order (a group: across its items); [] when its anchors don't fit."""
+    items = {it.id: it for it in story.items}
+    seq = [i for iid in group_items(story, m.item, m.to_item) for i in range(items[iid].word_start, items[iid].word_end + 1)]
+    if m.from_word not in seq or m.to_word not in seq or seq.index(m.from_word) > seq.index(m.to_word):
+        return []
+    return seq[seq.index(m.from_word):seq.index(m.to_word) + 1]
+
+
+def mark_target(m, motion: list, story: StoryPlan) -> tuple[object, int] | None:
+    """(the kinetic_stack, word index) a `mark` draws on: its `text` is one word of a stack in the same band, said while
+    the stack builds (from_word inside the stack's span). Else None: the mark draws its own text in its band."""
+    words = mo.stack_words(m.text)
+    if m.kind.value != "mark" or len(words) != 1:
+        return None
+    key = _bare(words[0])
+    for s in motion:
+        if s.kind.value == "kinetic_stack" and s.band == m.band and m.from_word in span_words(story, s):
+            shown = [_bare(w) for w in mo.stack_words(s.text)]
+            if key in shown:
+                return s, shown.index(key)
+    return None
+
+
+def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, editor_f: list[int], fps: Fraction,
+                total: int, speech_lufs: float | None = None) -> list[tuple[str, str, int, float]]:
+    """(clip id, sfx asset id, anchor frame, gain dB) for every motion event's cues (reel.motion.CUES), in time order.
+
+    Sounds come from the synthesised palette of `mood` (index tags mood:/role:; reel.sfx_synth): the n-th tile of a
+    number_tiles list gets the n-th note up the scale (notes rise through a list); other roles take the role's variants
+    in turn. Clash rule: a cue whose anchor frame is within CUE_CLASH_F frames of an Editor SFX's anchor frame (or of a
+    cue already kept) is dropped — the Editor's sound wins. No palette on this machine (`reel assets synth` not run):
+    no cues. Gain: each cue sits its role's CUE_UNDER_SPEECH_DB under `speech_lufs` (reel.motion.cue_gain_db)."""
+    from reel.library import sfx_palettes
+
+    pal = sfx_palettes(sfx).get(mood) or {}
+    if not events or not pal:
+        return []
+    ms = lambda v: tb.us_to_frame(v * 1000, fps)  # noqa: E731
+    wanted: list[tuple[int, int, str, str, int]] = []  # (frame, order, clip id, role, note step)
+    for ev in events:
+        last = ev.reveal_f[-1:] or [ev.start_f]
+        frames = {"start": [ev.start_f], "reveal": ev.reveal_f, "last_reveal": last, "dock": ev.dock_f}
+        cues = [(role, f + ms(off), n) for role, at, off in mo.CUES.get(ev.kind, []) for n, f in enumerate(frames[at])]
+        cues += [(role, mk.at_f + ms(off), 0) for mk in ev.marks for role, _at, off in mo.CUES["mark"]]  # marks on its words
+        for k, (role, f, n) in enumerate(sorted(cues, key=lambda c: c[1])):
+            if 0 <= f < total:
+                wanted.append((f, len(wanted), f"cue_{ev.id}_{k}", role, n))
+    out, kept, used = [], list(editor_f), {}
+    for f, _o, cid, role, n in sorted(wanted):
+        choices = pal.get(role) or []
+        if not choices or any(abs(f - g) <= mo.CUE_CLASH_F for g in kept):
+            continue
+        if role == "note":
+            e = choices[min(n, len(choices) - 1)]
+        else:
+            e = choices[used.get(role, 0) % len(choices)]
+            used[role] = used.get(role, 0) + 1
+        kept.append(f)
+        out.append((cid, e["id"], f, mo.cue_gain_db(role, e.get("lufs_m_max"), speech_lufs)))
+    return out
+
+
+def recolor_accent(tl: Timeline, old: str, new: str) -> Timeline:
+    """The accent changed after compile (caption colours adapted to the footage): motion elements and keyword-swapped
+    caption words in the answer colour follow it."""
+    motion = [m.model_copy(update={"accent": new, "color": new if m.color == old else m.color}) for m in tl.motion]
+    caps = tl.captions
+    if caps and any(w.color == old for p in caps.pages for w in p.words):
+        caps = caps.model_copy(update={"pages": [p.model_copy(update={"words": [w.model_copy(update={"color": new}) if w.color == old else w for w in p.words]})
+                                                 for p in caps.pages]})
+    return tl.model_copy(update={"motion": motion, "captions": caps})
+
+
 def speech_regions(story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, merge_us: int = 300_000) -> list[list[int]]:
     """Kept speech as merged [start, end) output-frame spans (for ducking)."""
     spans = sorted((word_out_frame(by[i], it.id), word_out_frame(by[i], it.id, end=True))
@@ -762,9 +934,11 @@ def compile_timeline(
     vad: dict[str, list[list[int]]] | None = None,
     scene_cuts: dict[str, list[int]] | None = None,
     levels: dict[str, Levels] | None = None,
+    sound_mood: str | None = None,
 ) -> Timeline:
     """Brand kit (family lock + tokens) overrides the Editor's caption choices (ADR-0017). `levels` (per-clip sound
-    level envelopes, reel.boundaries) move every real cut edge onto a quiet point; None keeps the edges as computed."""
+    level envelopes, reel.boundaries) move every real cut edge onto a quiet point; None keeps the edges as computed.
+    `sound_mood` (the house style's) picks the synthesised palette the motion track's cues come from (default reflective)."""
     finish = finish or empty_finish()
     by = words.by_index()
     assets: dict[str, Asset] = {c.id: Asset(id=c.id, kind=AssetKind.video, uri=c.uri, duration_us=c.duration_us) for c in clips.values()}
@@ -919,6 +1093,10 @@ def compile_timeline(
     tokens = {**(fam.get("tokens") or {}), **editor_tokens, **(brand_tokens or {})}
     emph = set(finish.captions.emphasis_words)
     cap_script = finish.captions.script
+    accent = brand_accent or tokens.get("emph_color") or "#FFD400"
+    base_color = tokens.get("base_color") or tokens.get("speaker_a") or "#FFFFFF"
+    # motion keyword_swap: the word in another face, coloured by its role (the caption renderer draws it)
+    swaps = {m.from_word: (m.face, mo.color_of(m.color_role, accent, base_color)) for m in finish.motion if m.kind.value in mo.CAPTION_KINDS}
     kept = [by[i] for it in story.items for i in range(it.word_start, it.word_end + 1) if not by[i].filler]
     timing = "phrase" if unreliable_timing(kept) else "word"
     pages: list[CaptionPage] = []
@@ -929,7 +1107,8 @@ def compile_timeline(
         # one line per page (pro reference: 1–3 word pages on a fixed line); fuller pages only when speech is fast
         for group in balanced_pages(ws, max_words, page_char_budget(tokens)):
             cw = [CaptionWord(i=w.i, text=caption_text(_fixed(w, by[w.i], word_fixes), cap_script), start_f=word_out_frame(w, it.id),
-                              end_f=word_out_frame(w, it.id, end=True), emph=w.i in emph)
+                              end_f=word_out_frame(w, it.id, end=True), emph=w.i in emph,
+                              **(dict(zip(("face", "color"), swaps[w.i])) if w.i in swaps else {}))
                   for w in group]
             start_f = cw[0].start_f
             end_f = max(cw[-1].end_f, start_f + tb.us_to_frame(MIN_CAPTION_US, fps, mode="ceil"))
@@ -949,12 +1128,9 @@ def compile_timeline(
     captions = CaptionTrack(family=family, tokens=tokens, script=cap_script, timing=timing, pages=pages)
 
     # ---- SFX, peak-aligned
-    for c in finish.sfx:
-        meta = idx.sfx[c.sfx]
-        if c.anchor == SfxAnchor.cut_after_item:
-            anchor_f = item_end(c.item)
-        else:
-            anchor_f = word_out_frame(by[c.word], c.item)
+    def place_sfx(clip_id: str, asset_id: str, anchor_f: int, gain_db: float) -> None:
+        """An sfx clip whose peak lands on anchor_f (an Editor SFX or a motion cue)."""
+        meta = idx.sfx[asset_id]
         peak_f = tb.us_to_frame(int(meta.get("peak_ms", 0)) * 1000, fps)
         dur_sfx = max(1, tb.us_to_frame(int(meta.get("duration_ms", 500)) * 1000, fps, mode="ceil"))
         start = anchor_f - peak_f
@@ -962,9 +1138,19 @@ def compile_timeline(
         start = max(0, start)
         dur_sfx = min(dur_sfx - skip_f, total - start)
         if dur_sfx <= 0:
-            continue
-        assets.setdefault(c.sfx, Asset(id=c.sfx, kind=AssetKind.sfx, uri=meta.get("file", ""), duration_us=int(meta.get("duration_ms", 0)) * 1000, **_licence(meta)))
-        audio.append(AudioClip(id=c.id, asset=c.sfx, at_f=start, dur_f=dur_sfx, src_in_us=tb.frame_to_us(skip_f, fps), gain_db=c.gain_db, role="sfx"))
+            return
+        assets.setdefault(asset_id, Asset(id=asset_id, kind=AssetKind.sfx, uri=meta.get("file", ""), duration_us=int(meta.get("duration_ms", 0)) * 1000,
+                                          **_licence(meta)))
+        audio.append(AudioClip(id=clip_id, asset=asset_id, at_f=start, dur_f=dur_sfx, src_in_us=tb.frame_to_us(skip_f, fps), gain_db=gain_db, role="sfx"))
+
+    editor_sfx_f: list[int] = []  # where the Editor's SFX land (motion cues keep clear of them)
+    for c in finish.sfx:
+        if c.anchor == SfxAnchor.cut_after_item:
+            anchor_f = item_end(c.item)
+        else:
+            anchor_f = word_out_frame(by[c.word], c.item)
+        editor_sfx_f.append(anchor_f)
+        place_sfx(c.id, c.sfx, anchor_f, c.gain_db)
 
     # ---- music bed: a beat lands on the first cut; ducked under every kept speech span
     ducking = []
@@ -1010,7 +1196,6 @@ def compile_timeline(
         effects.append(EffectEvent(id=e.id, type=e.type.value, start_f=start, end_f=min(end, total), intensity=e.intensity))
 
     # ---- motion graphics (overlay): word windows; progress bar and logo span the whole reel
-    accent = brand_accent or tokens.get("emph_color") or "#FFD400"
     graphics = []
     for g in finish.graphics:
         if g.kind.value in WHOLE_REEL_GRAPHICS:
@@ -1032,10 +1217,23 @@ def compile_timeline(
                                      uri=brand_logo if g.kind.value == "logo_watermark" else g.asset if g.kind.value == "lottie" else "",
                                      count_end_f=count_end))
 
+    # ---- motion track (overlay kit): word anchors → frames, caption-hide windows, the boxes each element paints in
+    motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color)
+    # ---- sound from motion: each element's fixed cues, from the synthesised pack in the style's mood (ordinary sfx clips)
+    allowed = {k: v for k, v in idx.sfx.items() if k not in idx.refused} if motion else {}  # the licence gate's refusals hold for cues too
+    used_s: dict[str, float] = {}
+    for it in story.items:  # the speech the cues sit under: each clip's level, weighted by its words' time in the reel
+        ws_ = [by[i] for i in range(it.word_start, it.word_end + 1) if i in by]
+        if ws_:
+            used_s[it.clip] = used_s.get(it.clip, 0.0) + (ws_[-1].end_us - ws_[0].start_us) / 1e6
+    speech = mo.speech_stem_lufs([(levels[c].speech_db, s) for c, s in used_s.items() if levels and c in levels])
+    for clip_id, asset_id, at_f, gain in motion_cues(motion, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech):
+        place_sfx(clip_id, asset_id, at_f, gain)
+
     return Timeline(
         fps=f"{fps.numerator}/{fps.denominator}", width=width, height=height, duration_f=total,
         assets=assets, video=video, audio=audio, transitions=transitions, ducking=ducking, captions=captions,
-        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics,
+        titles=titles, flashes=flashes, pips=pips, effects=effects, graphics=graphics, motion=motion,
         grade=Grade(look=brand_look or finish.grade.look, strength=finish.grade.strength if finish.grade.look != "none" or brand_look else 0.0,
                     grain=finish.grade.grain, vignette=finish.grade.vignette),
         plan_ref={"story": _digest(story), "finish": _digest(finish)},
