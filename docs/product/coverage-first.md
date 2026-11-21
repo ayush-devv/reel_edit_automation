@@ -230,13 +230,14 @@ From the stills I checked, the Reviewer's issues and the creative critic's notes
   cyberrshavkat keeps counting (critic, reel 1).
 - **Stock b-roll on concrete nouns is not reliable yet:** a clip that passed the frame check (blurred tactile paving with
   a blue smudge) landed on reel 2's key mechanism line (Reviewer major). Scenes carried 96 % of the cutaway time.
+  *Fixed on engine/polish, §9.*
 - **Hook visual:** the opening second is still the speaker plus captions; nothing visual lands before the words
   (critic, reel 2).
 - **Disk:** scene files are ProRes 422 HQ, ~35–80 MB each (~400–600 MB per reel) and are never cleaned; the cache is
-  keyed by props, so old versions pile up across revisions.
+  keyed by props, so old versions pile up across revisions. *Unused ones are cleaned on engine/polish, §9.*
 - **A kinetic_stack hides the captions over its whole span** even when it shows one word of it: reel 3's payoff stack
   'LIFESTYLE' hid 'pulls the trigger' (Reviewer major). P0 behaviour, not changed (the trial had used its three
-  iterations); the fix is to end a stack's caption-hide window at its last stack word.
+  iterations); the fix is to end a stack's caption-hide window at its last stack word. *Fixed on engine/polish, §9.*
 - **Inherited caption issues** (P0, not changed here): a joined word ('BODYCOMPOSITION'), a long one-word page past the
   left safe margin, a `mark` sticker under a caption showing the same words.
 - **Mezzanine optimisation** (asked for by the coordinator, optional): not done. A 1080×1920 output crops a 1215×2160
@@ -264,6 +265,7 @@ From the stills I checked, the Reviewer's issues and the creative critic's notes
   exact=True)`) for scenes and b-roll alike; reels without scenes keep the old graph, because a plan without coverage must
   render byte-identically (pinned). Switching every reel to the exact form is a one-word change (`exact=True`), a base
   re-render per b-roll project, and an update of the `LEGACY` pin for plan "b": recommended, as its own change.
+  *Done on engine/polish, §9.*
 - **Validation changes for coverage styles only:** a kinetic_stack over 20 characters is refused (`validate_style`), and
   the finish pass must give a coverage list. Cached plans whose only errors are the soft coverage codes stay valid
   (`_finish_valid` ignores `decide.SOFT_LAST`), so a plan kept with a coverage miss never re-buys the finish pass.
@@ -274,3 +276,34 @@ From the stills I checked, the Reviewer's issues and the creative critic's notes
   through the renderers); clip prefix `sc_`, asset prefix `scene_`.
 - **Likely conflicts:** `validate.py`, `compile.py`, `decide.py`, `stages/edit.py`, `schemas/plan.py` / `timeline.py`,
   `verdict.py`, `styles.py`, the two style JSONs, `renderer/src/Root.tsx`, `kit/cues.ts` (all additive).
+
+## 9. engine/polish (after the trial, approved by the owner)
+
+Four fixes, code and tests only (no paid calls; `tests/test_polish.py`, fixtures copied from the trial workspaces).
+
+1. **An element that hides the captions shows every word said under it.** `compile.shown_windows`: a kinetic_stack (or
+   any kind that hides captions) hides them only while a word it shows is being said; from the first word it doesn't
+   show, the captions are back (hide runs under 0.5 s are dropped: a blink). A stack that shows every word keeps its
+   old window. Scenes draw every word that starts inside them, including words their edges carry over (trial reel 1's
+   first list scene, held 0.9 s past its last point, hid "you need to know the" without drawing it). `close_blinks`: a
+   caption gap under 0.5 s that ends where a scene starts is closed and its words open the scene's spoken line (reel 2:
+   'and' would have flashed for 6 frames). The validator warns (`motion_hides_words`) with the words and the fix; a
+   warning, so cached plans stay valid. Recompiling the trial plans: reel 3's payoff keeps 'Lifestyle pulls the
+   trigger.' captioned and the hook captions 'you fear most'; 3 / 4 / 1 scene files of reels 1 / 2 / 3 get new props.
+2. **Stock b-roll is judged on what the viewer sees.** The reel centre-crops b-roll to 9:16; reel 2's clip had its yo-yo
+   in the outer thirds, so the describer (full 16:9 sheet) saw a yo-yo and the viewer saw paving. B-roll sheets now show
+   the reel's window (three 360-px tiles); the describer answers `subject_seen` and `texture`; `broll.fits` (the
+   Editor's menu) also needs a clear subject, no texture or whole-frame blur unless the search asks for one, and the
+   description naming the search's subject, not just sharing a word with it. The stored yo-yo row still passes the
+   text gate; the clip is caught by the crop-aware re-describe.
+3. **The exact cutaway overlay is on for every reel** (`render.cutaway_overlay(exact=True)`): legacy reels with
+   full-frame b-roll no longer lose the b-roll's last frame. Pins re-pinned on purpose: `test_fx_footage.LEGACY` plan b's
+   graph and `PINNED_0068EA8`'s graph (plus its timeline / remotion / props for fix 1's caption windows).
+4. **Scene files are cleaned.** After a successful composite, scene renders the current timeline no longer names are
+   deleted (never one it names, never anything outside `render/scenes/`, nothing without a readable timeline).
+   `reel clean <project>` lists them (dry run) or deletes them with `--yes`.
+
+**What it costs existing projects on their next run:** compile re-runs (unpaid) everywhere; base and overlay re-render
+(unpaid) everywhere (`render.py` changed), and b-roll reels differ by one frame at each cutaway end; a new final means
+QA and its Reviewer call re-run (paid, once per project). Projects with b-roll or stock re-describe their pool (paid,
+one call) and so re-run the finish pass (paid). No plan becomes invalid.

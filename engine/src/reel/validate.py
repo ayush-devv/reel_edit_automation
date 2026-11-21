@@ -1022,6 +1022,31 @@ def validate_motion_shots(fin: FinishPlan, story: StoryPlan, words: WordTable, s
     return issues
 
 
+def _hidden_words_issue(path: str, m, span: list[int], by: dict) -> list[Issue]:
+    """An element that hides the captions must show every word said over it (coverage trial, reel 3: the payoff stack
+    'LIFESTYLE' hid 'pulls the trigger'). Compile keeps the captions on for the words it doesn't show
+    (compile.shown_windows), so this is a warning that names them and how to make the element carry the line."""
+    from reel import motion as mo
+    from reel.compile import _bare
+
+    shown = {_bare(t) for t in mo.stack_words(m.text)}
+    said = [(i, by[i].text) for i in span if i in by and not by[i].filler]
+    missing = [t for _i, t in said if _bare(t) not in shown]
+    if not missing:
+        return []
+    on = [i for i, t in said if _bare(t) in shown]
+    trim = []
+    if on and on[0] != m.from_word:
+        trim.append(f"from_word {on[0]} ('{by[on[0]].text}')")
+    if on and on[-1] != m.to_word:
+        trim.append(f"to_word {on[-1]} ('{by[on[-1]].text}')")
+    span_fix = f"Set {' and '.join(trim)} so it spans only the words it shows, or " if trim else ""
+    return [Issue("motion_hides_words", f"{path}.text", f"{m.kind.value} '{m.text}' hides the captions over "
+                  f"'{' '.join(t for _i, t in said)}' but doesn't show {', '.join(repr(t) for t in missing)}: the captions stay on for "
+                  "those words, under the element.",
+                  f"{span_fix}set hide_caption false, or show those words in text (≤ {mo.STACK_MAX_WORDS} words).", "warning")]
+
+
 def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=None) -> list[Issue]:
     """The motion track (docs/product/motion-track-spec.md §4): ids; items and words inside items; a group's `to_item`
     after its `item`; reveal words inside the span and in order; per-kind limits (stack ≤ 4 words, tiles ≤ 5, one tracker
@@ -1133,6 +1158,8 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
         if m.hide_caption and kind not in mo.HIDES_CAPTION:
             issues.append(Issue("motion_hides_captions", f"{path}.hide_caption", f"{kind} does not show the line: hiding the captions under it "
                                 "would leave the speech unread.", f"Set hide_caption false (only {', '.join(sorted(mo.HIDES_CAPTION))} replaces the captions)."))
+        if m.hide_caption and kind in mo.HIDES_CAPTION:
+            issues += _hidden_words_issue(path, m, span, by)
         if m.color_role and m.color_role not in mo.COLOR_ROLES:
             issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)} or \"\"."))
         def icon_ok(fld: str, icon: str) -> None:

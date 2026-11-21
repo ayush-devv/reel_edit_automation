@@ -16,6 +16,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import re
 import subprocess
 import time
 from pathlib import Path
@@ -146,6 +147,51 @@ def ensure(tl, root: Path) -> dict:
 
         shutil.rmtree(bundle_dir, ignore_errors=True)
     return {"rendered": [ev.id for ev, _o, _s in todo], "cached": [ev.id for ev, _o, _s in cached], "render_s": round(took, 1)}
+
+
+# a scene render (<props hash>.mov), its renderer stamp (.json) or a props file a crashed render left (.props.json);
+# in-flight renders write to dot-prefixed tmp names (workspace.tmp_path_for), which never match
+SCENE_FILE = re.compile(r"^[0-9a-f]{20}(\.props)?\.(mov|json)$")
+
+
+def stale_files(root: Path, tl=None) -> list[Path] | None:
+    """The scene files under render/scenes/ the timeline no longer names (old revisions' scenes, a preview's trimmed
+    scenes). `tl` defaults to the project's timeline/timeline.json. None when there is no readable timeline: nothing is
+    known to be unreferenced then, so nothing may be deleted. Only files directly in render/scenes/ whose names are a
+    scene's (SCENE_FILE) are ever listed: never source media, mezzanine, plans, the timeline or the outputs."""
+    if tl is None:
+        from reel.schemas.timeline import Timeline
+
+        try:
+            tl = Timeline.model_validate_json((root / "timeline" / "timeline.json").read_text())
+        except (OSError, ValueError):
+            return None
+    d = (root / DIR).resolve()
+    if not d.is_dir():
+        return []
+    keep = {Path(a.uri).name.split(".")[0] for a in tl.assets.values() if str(a.uri).startswith(DIR + "/")}
+    out = []
+    for f in sorted(d.iterdir()):
+        if f.is_symlink() or not f.is_file() or f.resolve().parent != d or not SCENE_FILE.match(f.name):
+            continue
+        if f.name.split(".")[0] not in keep:
+            out.append(f)
+    return out
+
+
+def clean(root: Path, *, apply: bool, tl=None) -> dict:
+    """Delete (apply=True) or list (apply=False) the scene files the timeline no longer names (stale_files). The ones it
+    names stay: the cache keeps re-runs fast. Returns {"files": [paths relative to root], "bytes": n, "deleted": bool}
+    plus "skipped" (a reason) when there is no readable timeline."""
+    files = stale_files(root, tl)
+    if files is None:
+        return {"files": [], "bytes": 0, "deleted": False, "skipped": "no readable timeline/timeline.json: nothing is known to be unused"}
+    size = 0
+    for f in files:
+        size += f.stat().st_size
+        if apply:
+            f.unlink(missing_ok=True)
+    return {"files": [str(f.relative_to(root.resolve())) for f in files], "bytes": size, "deleted": bool(apply and files)}
 
 
 def code_key(tl) -> dict:

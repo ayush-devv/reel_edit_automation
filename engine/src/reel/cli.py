@@ -160,6 +160,31 @@ def _cmd_share_server(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_clean(args: argparse.Namespace) -> int:
+    """Designed-scene renders (render/scenes/) the project's timeline no longer names. Lists them (dry run) unless --yes.
+    Source media, mezzanine, plans, the timeline and the outputs are never touched."""
+    from reel import scene_kit
+
+    root = Path(args.project).resolve()
+    if not root.is_dir():
+        print(f"no project folder at {root}")
+        return 2
+    res = scene_kit.clean(root, apply=args.yes)
+    if res.get("skipped"):
+        print(f"nothing cleaned: {res['skipped']}")
+        return 1
+    for f in res["files"]:
+        print(f"  {f}")
+    mb = res["bytes"] / 1e6
+    if not res["files"]:
+        print("nothing to clean: every scene file is used by the current timeline")
+    elif args.yes:
+        print(f"deleted {len(res['files'])} unused scene file(s), {mb:.1f} MB")
+    else:
+        print(f"would delete {len(res['files'])} unused scene file(s), {mb:.1f} MB (dry run: add --yes to delete)")
+    return 0
+
+
 def _cmd_coverage(args: argparse.Namespace) -> int:
     """Coverage-first: speaker share, longest talking head, cuts per minute and cutaways by source, from a project's
     timeline.json (against its style's targets), or from decoded reference reels (--refs; --write keeps the table)."""
@@ -987,6 +1012,11 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--write", action="store_true", help="with --refs: write knowledge/coverage_refs.json")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_coverage)
+
+    p = sub.add_parser("clean", help="delete designed-scene renders (render/scenes/) the current timeline no longer uses (dry run unless --yes)")
+    p.add_argument("project", help="a project folder")
+    p.add_argument("--yes", action="store_true", help="delete them (default: only list them and their size)")
+    p.set_defaults(func=_cmd_clean)
 
     p = sub.add_parser("spend", help="cost guard (4.1): this month's AI spend, the cap, pending paid quotes")
     p.add_argument("--projects", help="projects folder (default: the Studio's)")

@@ -760,13 +760,75 @@ def group_items(story: StoryPlan, item: str, to_item: str) -> list[str]:
     return order[k0:max(k0, k1) + 1]
 
 
+HIDE_MIN_US = 500_000  # captions are never hidden for less than this: a shorter gap in them reads as a blink
+
+
+def said_frames(story: StoryPlan, by: dict[int, Word], word_out_frame, text_of=None) -> list[tuple[int, int, str, int, str]]:
+    """Every captioned (non-filler) word kept in the reel: (output start frame, end frame, item id, word index, text), in
+    frame order. Each word's frames come through its own item. `text_of(word)` = its caption text (default: as transcribed)."""
+    out = []
+    for it in story.items:
+        for i in range(it.word_start, it.word_end + 1):
+            w = by.get(i)
+            if w is not None and not w.filler:
+                out.append((word_out_frame(w, it.id), word_out_frame(w, it.id, end=True), it.id, i, text_of(w) if text_of else w.text))
+    return sorted(out, key=lambda r: r[0])
+
+
+def close_blinks(hidden: list[list[int]], said: list[tuple[int, int, str, int, str]], designed: list, min_f: int) -> tuple[list, list]:
+    """(caption-hide windows, scenes): a visible gap shorter than `min_f` between two merged hide windows, ending where a
+    designed scene starts, is closed, and the words said in it join the front of that scene's spoken line (drawn from its
+    first frame). Otherwise the captions would flash for a few frames between an element and the scene (trial reel 2:
+    'and' for 6 frames between the stack 'body composition' and a type_scene) or a stale page would blink back."""
+    from reel.schemas.timeline import SceneWord
+
+    starts = {ev.start_f: n for n, ev in enumerate(designed)}
+    designed = list(designed)
+    out: list[list[int]] = []
+    for w in hidden:
+        if out and 0 < w[0] - out[-1][1] < min_f and w[0] in starts:
+            n = starts[w[0]]
+            ev = designed[n]
+            lead = [SceneWord(text=t, f=0, end_f=max(1, e - ev.start_f), key=False) for f, e, _iid, _i, t in said if out[-1][1] <= f < w[0]]
+            if lead:
+                designed[n] = ev.model_copy(update={"words": lead + list(ev.words)})
+            out[-1][1] = w[1]
+        else:
+            out.append(list(w))
+    return out, designed
+
+
+def shown_windows(start: int, end: int, said: list[tuple[int, int, str, int, str]], shown: list[str], min_f: int) -> list[list[int]]:
+    """The caption-hide windows of an element on screen over [start, end) that draws the words `shown`: the captions hide
+    only while the word being said is one the element shows. From the first word said that it doesn't show, the captions
+    are back until it shows a word again (coverage trial, reel 3: a stack showing only LIFESTYLE hid 'pulls the trigger').
+    Windows shorter than `min_f` are dropped (a blink); an element that shows every word said keeps [start, end)."""
+    keys = {_bare(t) for t in shown}
+    out: list[list[int]] = []
+    open_at: int | None = start
+    for f, _e, _iid, _i, text in said:
+        if not start <= f < end:
+            continue
+        if _bare(text) in keys:
+            if open_at is None:
+                open_at = f
+        elif open_at is not None:
+            out.append([open_at, f])
+            open_at = None
+    if open_at is not None:
+        out.append([open_at, end])
+    return [w for w in out if w[1] - w[0] >= min_f]
+
+
 def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, total: int,
-                  width: int, height: int, accent: str, base_color: str) -> tuple[list[MotionEvent], list[list[int]]]:
+                  width: int, height: int, accent: str, base_color: str, text_of=None) -> tuple[list[MotionEvent], list[list[int]]]:
     """FinishPlan.motion → (MotionEvents, caption-hide windows). Frames come from the words through the same word →
     output-frame map as the captions; a group's words map through the item that holds them. Every frame the kit animates on
-    (reveals, docks) is computed here, and so is every box it may paint in (the QA masks read them)."""
+    (reveals, docks) is computed here, and so is every box it may paint in (the QA masks read them). An element that hides
+    the captions hides them only over the words it shows itself (shown_windows): every word said stays readable."""
     items = {it.id: it for it in story.items}
     sec = lambda us: tb.us_to_frame(us, fps, mode="ceil")  # noqa: E731
+    said = said_frames(story, by, word_out_frame, text_of)
     events: list[MotionEvent] = []
     hidden: list[list[int]] = []
     on_stack: list[tuple] = []  # marks drawn on a kinetic_stack's word: lowered into that stack's event below
@@ -814,7 +876,7 @@ def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], wor
                                   color=mo.color_of(m.color_role, accent, base_color), accent=accent, count=m.count, boxes=boxes,
                                   hero=k == "kinetic_stack" and bool(story.items) and (ids[0] == story.items[0].id or ids[-1] == story.items[-1].id)))
         if m.hide_caption:
-            hidden.append([start, end])
+            hidden += shown_windows(start, end, said, mo.stack_words(m.text), sec(HIDE_MIN_US))
     stacks = {ev.id: ev for ev in events}
     for m, stack, word in on_stack:
         ev = stacks.get(stack.id)
@@ -968,12 +1030,16 @@ def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word
     - a speaker sliver shorter than scene_kit.GAP_MERGE_F before the next cutaway (scene or full b-roll) is covered: the
       scene runs on to it;
     - a scene never runs into the next cutaway.
-    Each scene carries the words said over it (relative frames), its key words marked, and its reveal frames."""
+    Each scene carries the words said over it (relative frames), its key words marked, and its reveal frames. The captions
+    are hidden over the whole scene, so "said over it" is every word that starts inside [start, end): its own span's and
+    any the edges above carry it over (a list held past its last point, a sliver covered), each framed through its own
+    item (and compile's close_blinks may add the words of a caption flash just before it)."""
     from reel import scene_kit
     from reel.schemas.timeline import SceneEvent, SceneWord
 
     items = {it.id: it for it in story.items}
     sec = lambda us: tb.us_to_frame(us, fps, mode="ceil")  # noqa: E731
+    said = said_frames(story, by, word_out_frame)
     raw = []
     for s in finish.scenes:
         ids = group_items(story, s.item, s.to_item) or [s.item]
@@ -1025,6 +1091,14 @@ def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word
             is_key = k < len(keys) and _bare(text) == keys[k]
             k += is_key
             ws.append(SceneWord(text=text, f=max(0, frame(i) - start), end_f=max(1, frame(i, end=True) - start), key=is_key))
+        # words said over the scene outside its own span (its edges moved past from_word / to_word): drawn too, never key
+        mine = set(span)
+        extra = [(f, e, i) for f, e, _iid, i, _t in said if start <= f < end and i not in mine]
+        if extra:
+            for f, e, i in extra:
+                w = by[i]
+                ws.append(SceneWord(text=caption_text(_fixed(w, w, word_fixes), script), f=f - start, end_f=max(1, e - start), key=False))
+            ws.sort(key=lambda x: x.f)
         if s.kind.value in ("list_scene", "icon_scene"):
             reveal = [max(0, frame(w) - start) for w in s.reveal_words]
         elif s.kind.value == "stat_scene":
@@ -1356,7 +1430,8 @@ def compile_timeline(
                                      count_end_f=count_end))
 
     # ---- motion track (overlay kit): word anchors → frames, caption-hide windows, the boxes each element paints in
-    motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color)
+    motion, captions.hidden = motion_events(finish, story, by, word_out_frame, fps, total, width, height, accent, base_color,
+                                            text_of=lambda w: caption_text(_fixed(w, w, word_fixes), cap_script))
 
     # ---- coverage-first: designed full-screen scenes on the picture track (reel.scene_kit). Each shows the words said over
     # it, so the captions are hidden there; its file is named by the hash of its render props (scene_assets below)
@@ -1376,7 +1451,9 @@ def compile_timeline(
                                      license=scene_kit.LICENCE)
             video.append(VideoClip(id=f"{scene_kit.PREFIX}{ev.id}", asset=ev.asset, at_f=ev.start_f, dur_f=ev.end_f - ev.start_f, src_in_us=0,
                                    src_out_us=tb.frame_to_us(ev.end_f - ev.start_f, fps), src=Provenance(item=s.item, words=[s.from_word, s.to_word])))
-        captions.hidden = merge_windows(captions.hidden + [[ev.start_f, ev.end_f] for ev in designed])
+        captions.hidden, designed = close_blinks(merge_windows(captions.hidden + [[ev.start_f, ev.end_f] for ev in designed]),
+                                                 said_frames(story, by, word_out_frame, lambda w: caption_text(_fixed(w, w, word_fixes), cap_script)),
+                                                 designed, tb.us_to_frame(HIDE_MIN_US, fps, mode="ceil"))
         # nothing in the overlay draws over a scene: an element's minimum on-screen time (a stack's 1.2 s) must not carry it
         # into the scene that follows (trial reel 1: 'SATISFACTION' ghosted over the icon scene's first frames)
         motion = clip_to_scenes(motion, designed)

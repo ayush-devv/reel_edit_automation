@@ -134,7 +134,8 @@ def _broll_hash(ctx: StageContext) -> str:
     if not folders:
         return "none"
     files = sorted((f.name, f.stat().st_size, int(f.stat().st_mtime)) for d in folders for f in d.iterdir() if f.suffix.lower() in broll.VIDEO_EXT)
-    return hash_inputs({"files": files, "fps": project.project_fps(ctx.ws).__str__(), "persona": file_fingerprint(broll.PERSONA), "v": VERSION})
+    return hash_inputs({"files": files, "fps": project.project_fps(ctx.ws).__str__(), "persona": file_fingerprint(broll.PERSONA), "v": VERSION,
+                        "schema": broll.BrollDescriptions.model_json_schema(), "sheet": [broll.REEL_CROP, broll.SHEET_TILE_W]})
 
 
 def _broll(ctx: StageContext) -> dict:
@@ -745,6 +746,16 @@ def _composite(ctx: StageContext) -> dict:
     export = ctx.ws.path("export", "reel.mp4")
     export.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(out, export)
+    # designed-scene renders (~35–80 MB each) the timeline no longer names: gone once the reel is made; the ones it names
+    # stay (the cache keeps re-runs fast). Housekeeping only: it never fails a good composite.
+    try:
+        from reel import scene_kit
+
+        gone = scene_kit.clean(ctx.ws.root, apply=True, tl=tl)
+        if gone["files"]:
+            meta = meta | {"scenes_cleaned": {"files": len(gone["files"]), "mb": round(gone["bytes"] / 1e6, 1)}}
+    except Exception as exc:  # noqa: BLE001
+        log.warning("scene cleanup after composite failed (%s); nothing else is affected", exc)
     return meta
 
 

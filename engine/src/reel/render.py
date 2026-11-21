@@ -557,8 +557,8 @@ def cutaway_overlay(main: str, clip: str, out: str, at_f: int, dur_f: int, *, ex
     base (time base 1/30000 against the clip's 1/90000) the overlay sees the clip's end one frame early: its LAST frame
     showed the speaker (coverage trial, reel 1: a one-frame flash at the end of every scene and of the b-roll; reproduced
     in test_coverage_first). The exact form holds the clip's last frame and switches the overlay by output frame number,
-    so it covers exactly [at_f, at_f + dur_f). Reels with designed scenes use it; others keep the legacy graph byte for
-    byte (the pinned legacy renders)."""
+    so it covers exactly [at_f, at_f + dur_f). Every reel uses it (engine/polish: legacy reels with full-frame b-roll had
+    the same one-frame speaker flash at each cutaway's end); the legacy form is kept for the reproduction test."""
     if not exact:
         return f"[{main}][{clip}]overlay=0:0:eof_action=pass:repeatlast=0[{out}]"
     return f"[{main}][{clip}]overlay=0:0:eof_action=repeat:enable='between(n\\,{at_f}\\,{at_f + dur_f - 1})'[{out}]"
@@ -716,7 +716,7 @@ def build_command(tl: Timeline, root: Path, out: Path, *, faces: dict | None = N
         nxt = f"vb{j}"
         graph.append(f"[{broll_input[c.id]}:v]trim=end_frame={c.dur_f},setpts=PTS-STARTPTS+{c.at_f}*{fps.denominator}/{fps.numerator}/TB,"
                      f"{_geometry(c, w, h, tl.width, tl.height, fps, (0.5, 0.5), (luts or {}).get(c.asset))},setsar=1[brv{j}]")
-        graph.append(cutaway_overlay(cur, f"brv{j}", nxt, c.at_f, c.dur_f, exact=bool(tl.designed)))
+        graph.append(cutaway_overlay(cur, f"brv{j}", nxt, c.at_f, c.dur_f, exact=True))
         cur = nxt
     if not audio_only and (tl.backdrops or any(t.type.value == "light_leak" for t in tl.transitions)):
         graph += fxgraph.reel_windows(tl, cur, "vfxw", fps)  # P2: backdrops under cards, light leaks across cuts

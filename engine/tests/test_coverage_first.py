@@ -40,8 +40,13 @@ def _codes(issues):
 
 # Pinned on 0068ea8 (engine/integration + mk-p0-fixes, before coverage-first): a P0 plan with motion, b-roll and a
 # transition. A plan without scenes or coverage must compile, digest and render exactly as before.
-PINNED_0068EA8 = {"timeline": "28ba88f00da0cee7", "digest": "88ff08bf02354ff1", "plan_json": "bfdb9ed9a74c741a", "ffmpeg": "286645435a08bd93",
-                  "graph": "d6373f63815c879e", "remotion": "f03462c9501d8089", "props": "6d9023ee7f9c15b9"}
+# Re-pinned on engine/polish, deliberately:
+# - "graph" (was "d6373f63815c879e"): its full-frame b-roll now uses the exact cutaway overlay (render.cutaway_overlay(exact=True));
+# - "timeline", "remotion", "props" (were "28ba88f00da0cee7", "f03462c9501d8089", "6d9023ee7f9c15b9"): only captions.hidden
+#   moved. STACK ('ONE TRICK') hid the captions over its whole 1.2 s, into 'to save'; now only over the words it shows
+#   (compile.shown_windows). With shown_windows forced back to [start, end) the old three hashes come back.
+PINNED_0068EA8 = {"timeline": "1844a5ca4c463230", "digest": "88ff08bf02354ff1", "plan_json": "bfdb9ed9a74c741a", "ffmpeg": "286645435a08bd93",
+                  "graph": "50b272e65895ff67", "remotion": "3b8e3baeca9fff1a", "props": "36937bd3cd90c5f7"}
 
 
 def test_a_plan_without_coverage_renders_byte_identical(monkeypatch):
@@ -443,7 +448,8 @@ def test_overlay_elements_end_where_a_scene_begins():
     assert alone.end_f > ev.start_f  # without the scene it would have run on into those frames
 
 
-def test_scene_reels_lay_cutaways_by_frame_number_and_legacy_reels_keep_their_graph(monkeypatch):
+def test_every_reel_lays_its_cutaways_by_frame_number(monkeypatch):
+    """engine/polish: the exact cutaway is on everywhere, so a legacy reel's full-frame b-roll keeps its last frame too."""
     monkeypatch.setattr(render, "source_size", lambda p: (1080, 1920) if "scenes" in str(p) else (1920, 1080))
     br = Broll(id="b1", asset="br_city", item="k02", from_word=19, to_word=20, mode="full", reason="r")
     tl = compile_timeline(_story(), _finish(scenes=[_scene(a=23)], broll=[br]), WORDS, CLIPS, FPS, IDX)
@@ -451,9 +457,12 @@ def test_scene_reels_lay_cutaways_by_frame_number_and_legacy_reels_keep_their_gr
     graph = graph[graph.index("-filter_complex") + 1]
     for c in (v for v in tl.video if v.id.startswith(("br_", "sc_"))):  # b-roll too, in a reel with scenes
         assert f"eof_action=repeat:enable='between(n\\,{c.at_f}\\,{c.at_f + c.dur_f - 1})'" in graph
-    legacy = compile_timeline(_story(), _finish(broll=[br]), WORDS, CLIPS, FPS, IDX)
+    legacy = compile_timeline(_story(), _finish(broll=[br]), WORDS, CLIPS, FPS, IDX)  # no scenes
     lg = render.build_command(legacy, ROOT, ROOT / "o.mov")
-    assert "overlay=0:0:eof_action=pass:repeatlast=0" in lg[lg.index("-filter_complex") + 1]
+    lg = lg[lg.index("-filter_complex") + 1]
+    assert "eof_action=pass" not in lg
+    (c,) = [v for v in legacy.video if v.id.startswith("br_")]
+    assert f"eof_action=repeat:enable='between(n\\,{c.at_f}\\,{c.at_f + c.dur_f - 1})'" in lg
 
 
 @pytest.mark.integration
@@ -487,7 +496,7 @@ def test_the_exact_cutaway_covers_its_last_frame_over_a_concatenated_base(tmp_pa
         return [k for k, f in enumerate(arr) if f.mean() > 200]
 
     assert covered(True) == list(range(at, at + dur))
-    assert covered(False) == list(range(at, at + dur - 1))  # the legacy graph's lost frame (kept for legacy byte-identity)
+    assert covered(False) == list(range(at, at + dur - 1))  # the old graph's lost frame (no reel uses it since engine/polish)
 
 
 # ------------------------------------------------------------------ the real renderer (one still per kind)
