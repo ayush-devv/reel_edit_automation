@@ -93,7 +93,7 @@ def test_the_studio_asks_before_a_new_run_past_the_cap(env):  # noqa: F811
     assert st["over_cap"] is True and st["month"]["claude_usd"] == 5.0
     r = c.post("/api/projects", data={"name": "x"}, files=[("files[]", ("a.mp4", b"\0" * 10, "video/mp4"))])
     assert r.status_code == 409 and r.json()["over_cap"] is True and "spend anyway" in r.json()["hint"]
-    r = c.post("/api/projects", data={"name": "x", "spend_anyway": "1"}, files=[("files[]", ("a.mp4", b"\0" * 10, "video/mp4"))])
+    r = c.post("/api/projects", data={"name": "x", "language": "en", "spend_anyway": "1"}, files=[("files[]", ("a.mp4", b"\0" * 10, "video/mp4"))])
     assert r.status_code == 201
     assert c.post("/api/projects/p1/revise", json={"request": "faster"}).status_code == 409
     assert c.post("/api/projects/p1/revise", json={"request": "faster", "spend_anyway": True}).status_code == 200

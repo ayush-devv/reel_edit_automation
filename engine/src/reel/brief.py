@@ -19,7 +19,7 @@ class Brief(_Strict):
     audience: str | None = None
     genre_hint: str | None = None  # e.g. genre.testimonial
     target_length_s: tuple[float, float] = (15.0, 60.0)
-    language: str | None = None  # en | hi | hinglish (None = detect)
+    language: str | None = None  # en | hi | hinglish (None: `reel run --language` must say; never auto-detected)
     caption_script: str = "latin"  # latin | devanagari | mixed
     must_keep_lines: list[str] = Field(default_factory=list)
     cta: str | None = None
@@ -35,6 +35,15 @@ class Brief(_Strict):
     accept_credits: bool = True  # False: the client won't carry credits, so CC BY music/SFX are left out
     beauty: bool = False  # 3c.1: gentle skin smoothing on the speaker (opt-in; never for minors)
     style: str | None = None  # a named house style (reel.styles: ~/.config/reel/styles/ or knowledge/styles/)
+
+    @field_validator("language")
+    @classmethod
+    def _language(cls, v: str | None) -> str | None:
+        from reel.config import LANGUAGES
+
+        if v is not None and v not in LANGUAGES:
+            raise ValueError(f"language {v!r} must be one of {', '.join(LANGUAGES)}")
+        return v
 
     @field_validator("style")
     @classmethod

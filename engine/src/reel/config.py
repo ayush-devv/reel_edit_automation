@@ -82,6 +82,28 @@ def ffprobe_path() -> Path:
 # ASR engine per language (ADR-0007). Hindi/Hinglish = bake-off winner; until the owner's clips
 # have been scored this stays on Whisper large-v3 (`reel bakeoff`, docs/plan/step8-hinglish.md).
 ASR_ENGINES = {"en": "whisper-turbo", "hi": "whisper-large-v3", "hinglish": "whisper-large-v3"}
+LANGUAGES = tuple(ASR_ENGINES)
+# The spoken language is never auto-detected: Whisper labelled a Hindi podcast English and returned a translation.
+LANGUAGE_REQUIRED = ("say which language is spoken: --language en|hi|hinglish (or `language` in the brief); "
+                     "it is never auto-detected")
+
+
+class LanguageRequired(ValueError):
+    pass
+
+
+def require_language(value: str | None) -> str:
+    """The run's speech language, checked against the ASR engines (LanguageRequired names --language en|hi|hinglish)."""
+    if not value:
+        raise LanguageRequired(LANGUAGE_REQUIRED)
+    if value not in ASR_ENGINES:
+        raise LanguageRequired(f"language {value!r} is not one of {', '.join(LANGUAGES)}: {LANGUAGE_REQUIRED}")
+    return value
+
+
+def whisper_language(value: str | None) -> str:
+    """Engine language → the Whisper code (Hinglish is transcribed as Hindi)."""
+    return "hi" if require_language(value) in ("hi", "hinglish") else "en"
 
 
 # QA gate modes (ADR-0017): measured gates warn until `reel calibrate` shows an acceptable

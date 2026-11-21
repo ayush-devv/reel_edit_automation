@@ -57,6 +57,8 @@ def _safe(name: str, fn, timings: dict):
 
 
 def _run(ctx: StageContext) -> dict:
+    brief = brief_mod.load_brief(ctx.options.get("brief"))
+    requested = config.require_language(ctx.options.get("language") or (brief.language if brief else None))  # never auto-detected
     m = _manifest(ctx)
     clips = [(c["id"], ctx.ws.path("mezz", f"{c['id']}.mov")) for c in m["clips"]]
     timings: dict[str, float] = {}
@@ -66,7 +68,6 @@ def _run(ctx: StageContext) -> dict:
     ocr_out = {cid: ({"skipped": True} if skip_visual else _safe(f"ocr:{cid}", lambda p=path: visual.ocr(p), timings)) for cid, path in clips}
     atomic_write_json(_out(ctx, "ocr"), ocr_out)
     ocr_texts = [i["text"] for v in ocr_out.values() for i in (v.get("items") or [])]
-    brief = brief_mod.load_brief(ctx.options.get("brief"))
     brand = brief_mod.load_brand(ctx.options.get("brand"))
     vocab, seen = brief_mod.vocabulary_sources(brief, brand, ocr_texts)  # on-screen text only confirms, never rewrites
 
@@ -74,14 +75,13 @@ def _run(ctx: StageContext) -> dict:
     t0 = time.time()
     durations = {c["id"]: int(round(c["probe"]["duration_s"] * 1e6)) for c in m["clips"]}
     wavs = [(cid, extract_wav(path, ctx.ws.path("perception", "audio", f"{cid}.wav")), durations[cid]) for cid, path in clips]
-    requested = ctx.options.get("language") or (brief.language if brief else None)
-    language = "hi" if requested in ("hi", "hinglish") else requested if requested == "en" else None
+    language = config.whisper_language(requested)
     if ctx.options.get("asr_repo"):
         backend = asr.MlxWhisper(ctx.options["asr_repo"])
     else:
         from reel import bakeoff
 
-        engine = config.ASR_ENGINES.get(requested or "en", config.ASR_ENGINES["en"])
+        engine = config.ASR_ENGINES[requested]
         backend = bakeoff.engines([engine])[engine]
     words = asr.transcribe_clips(wavs, backend, language=language, vocabulary=vocab, seen=seen)
     timings["asr"] = round(time.time() - t0, 2)

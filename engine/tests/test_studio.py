@@ -76,7 +76,7 @@ def make_project(root: Path, pid: str = "p1", *, verdict: str = "hold", runs: li
         stages[opt] = {"status": "done", "input_hash": "none", "outputs": [], "meta": {}, "finished": 1795000100.0}
     stages["composite"]["meta"] = {"video_s": 12.5}
     _w(ws / "state.json", {"schema": 1, "stages": stages})
-    _w(ws / "run_options.json", {"input": str(ws / "source" / "raw"), "brief": None, "brand": None, "skip_review": True})
+    _w(ws / "run_options.json", {"input": str(ws / "source" / "raw"), "brief": None, "brand": None, "language": "en", "skip_review": True})
     _w(ws / "source" / "manifest.json", {"clips": [{"id": "c01"}], "project_fps": "30/1"})
     _w(ws / "perception" / "words.json", {"language": "en", "words": [
         {"i": i, "clip": "c01", "text": t, "start_us": i * 400_000, "end_us": i * 400_000 + 300_000} for i, t in enumerate(WORDS)]})
@@ -433,6 +433,34 @@ def test_upload_rejects_non_video_and_queues_run(env):
     assert (ws / "source" / "raw" / "a.mp4").exists() and json.loads((ws / "brief.json").read_text())["language"] == "hinglish"
     assert r.json()["job"]["kind"] == "run" and c.get(f"/api/projects/{pid}").json()["name"] == "Client A"
     assert c.post("/api/projects", data={"name": "B", "brief": "{not json"}, files=[("files[]", ("a.mp4", b"\0", "video/mp4"))]).status_code == 400
+    argv = env["launcher"].procs[-1][0].argv
+    assert argv[argv.index("--language") + 1] == "hinglish"  # the brief's language reaches `reel run`
+
+
+def test_a_new_edit_needs_a_language(env):
+    """Never auto-detected: create without one is a 400 naming the field, and nothing is made."""
+    c = env["c"]
+    clip = [("files[]", ("a.mp4", b"\0" * 10, "video/mp4"))]
+    before = sorted(p.name for p in env["root"].iterdir())
+    for data in ({"name": "x"}, {"name": "x", "brief": json.dumps({"client": "Acme"})}, {"name": "x", "language": "auto"}):
+        r = c.post("/api/projects", data=data, files=clip)
+        assert r.status_code == 400 and r.json()["detail"]["field"] == "language" and "language" in r.json()["error"], data
+    assert sorted(p.name for p in env["root"].iterdir()) == before
+    r = c.post("/api/projects", data={"name": "x", "language": "hi"}, files=clip)
+    assert r.status_code == 201, r.text
+    argv = env["launcher"].procs[-1][0].argv
+    assert argv[argv.index("--language") + 1] == "hi"
+
+
+def test_retry_without_a_language_is_refused(env):
+    ws = make_project(env["root"], "old")
+    opts = json.loads((ws / "run_options.json").read_text())
+    _w(ws / "run_options.json", {**opts, "language": None})  # an edit started with "Auto" before the language was required
+    r = env["c"].post("/api/projects/old/retry", json={})
+    assert r.status_code == 400 and r.json()["detail"]["field"] == "language"
+    _w(ws / "brief.json", {"project": "old", "language": "hinglish"})
+    _w(ws / "run_options.json", {**opts, "language": None, "brief": str(ws / "brief.json")})
+    assert env["c"].post("/api/projects/old/retry", json={}).status_code == 200  # the brief says it
 
 
 def test_delete_moves_to_trash(env):
@@ -532,10 +560,10 @@ def test_a_long_recording_is_used_where_it_is(env, tmp_path):
     (tmp_path / "notes.txt").write_text("x")
     for bad in ("https://example.com/talk.mp4", str(tmp_path / "nope.mp4"), str(tmp_path / "notes.txt"), str(tmp_path)):
         assert c.post("/api/projects", data={"name": "x", "source_path": bad}).status_code == 400, bad
-    both = c.post("/api/projects", data={"name": "x", "source_path": str(rec)}, files=[("files[]", ("a.mp4", b"\0", "video/mp4"))])
+    both = c.post("/api/projects", data={"name": "x", "language": "en", "source_path": str(rec)}, files=[("files[]", ("a.mp4", b"\0", "video/mp4"))])
     assert both.status_code == 400
     assert c.post("/api/projects", data={"name": "x"}).status_code == 400  # neither
-    r = c.post("/api/projects", data={"name": "Talk", "source_path": str(rec), "mode": "long"})
+    r = c.post("/api/projects", data={"name": "Talk", "language": "hi", "source_path": str(rec), "mode": "long"})
     assert r.status_code == 201, r.text
     ws = env["root"] / r.json()["id"]
     assert not list((ws / "source" / "raw").iterdir())  # nothing copied
@@ -557,7 +585,7 @@ def test_an_upload_too_big_is_refused_before_it_is_read(env):
 
 def test_create_project_checks_the_broll_folder(env, tmp_path):
     files = {"files": ("a.mp4", b"x" * 10, "video/mp4")}
-    r = env["c"].post("/api/projects", data={"name": "x", "broll_folder": str(tmp_path / "nope")}, files=files)
+    r = env["c"].post("/api/projects", data={"name": "x", "language": "en", "broll_folder": str(tmp_path / "nope")}, files=files)
     assert r.status_code in (400, 503) and ("b-roll" in r.text or "toolchain" in r.text.lower())
 
 

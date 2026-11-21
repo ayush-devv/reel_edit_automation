@@ -340,6 +340,7 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
                 brief = Brief.model_validate({"project": name, **raw})
             except (ValueError, ValidationError) as exc:
                 raise ApiError(400, "the brief is not valid", jsonable_encoder(getattr(exc, "errors", lambda: str(exc))())) from exc
+        language = need_language(str(form.get("language") or "").strip() or (brief.language if brief else None))
         brand_id = str(form.get("brand") or "").strip() or None
         brand_file = catalog.brand_path(s.brands_root, brand_id) if brand_id else None
         if brand_id and (brand_file is None or not brand_file.exists()):
@@ -385,7 +386,7 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         projects.update_studio_meta(ws, name=name, created=time.time(), client=brief.client if brief else None, brand=brand_id,
                                     footage_s=round(footage, 2) or None, **({"source_path": str(source_path)} if source_path else {}))
         opts = {"input": str(source_path or raw_dir), "brief": str(ws / "brief.json") if brief else None, "brand": str(brand_file) if brand_file else None,
-                "reference": str(Path(reference).expanduser().resolve()) if reference else None, "language": None,
+                "reference": str(Path(reference).expanduser().resolve()) if reference else None, "language": language,
                 "stock": str(form.get("stock") or "").strip().lower() in ("1", "true", "on"),
                 "preview_first": str(form.get("preview_first") or "").strip().lower() in ("1", "true", "on"),
                 "story_checkin": str(form.get("story_checkin") or "").strip().lower() in ("1", "true", "on"),
@@ -1217,6 +1218,15 @@ def _log_adjustment(ws: Path, kind: str, value) -> None:
     adjustments.log(Workspace(ws), kind, value)
 
 
+def need_language(value: str | None) -> str:
+    """The spoken language a run needs (never auto-detected): 400 naming the `language` field when missing or unknown."""
+    try:
+        return config.require_language(value)
+    except config.LanguageRequired as exc:
+        raise ApiError(400, f"language is required: choose {', '.join(config.LANGUAGES)} (the spoken language is never auto-detected)",
+                       {"field": "language", "given": value, "choices": list(config.LANGUAGES)}) from exc
+
+
 def _run_args(ws: Path, opts: dict, force: str | None = None) -> list[str]:
     """`reel run` arguments that reproduce the stored options (run rewrites run_options.json from its argv)."""
     if opts.get("parent"):  # a Clip Factory reel project: edit stages only, options kept in its run_options.json
@@ -1226,6 +1236,15 @@ def _run_args(ws: Path, opts: dict, force: str | None = None) -> list[str]:
         if opts.get("story_checkin"):
             args.append("--story-checkin")
         return args + (["--force", force] if force else [])
+    brief_language = None
+    if not opts.get("language") and opts.get("brief"):
+        from reel.brief import load_brief
+
+        try:
+            brief_language = load_brief(opts["brief"]).language
+        except Exception:  # noqa: BLE001 — an unreadable brief: the run reports it
+            brief_language = None
+    need_language(opts.get("language") or brief_language)
     args = ["run", opts["input"], "--project", str(ws)]
     if opts.get("mine"):
         args.append("--mine")
