@@ -1,0 +1,122 @@
+# Claude as motion designer and sound designer (proposed, 2026-11-21)
+
+**Status:** proposed design, for the owner and the lead. Docs only.
+
+**Why.** On the gold reel `hubermanlab_xmEnK-WWlUY` six versions were compared side by side (`~/Downloads/reel-rerun-xmEnK/`). The owner's verdict on version 6, where custom Remotion motion was written for that reel's beats, was "it's good". That beats everything the engine's menu of about 10 fixed card types can draw. The owner's two remaining notes:
+- "the sound effects aren't related to the motion";
+- "borrow the pro edit's picture quality".
+
+Both were then fixed by hand, as versions 7–8:
+- **Sound:** synthesised cues, each tied to a motion event.
+- **Picture:** the same edit rendered from a 4K copy of the source, frame-aligned with the old one; the old copy was 1440p at 1.5 Mbps.
+
+This note turns that manual work into engine behaviour. It builds on `docs/architecture/creative_intelligence.md` (scene direction) and `docs/product/creative-fixes.md` (branch fixes a–f).
+
+## 1. What the manual run showed
+
+| Change | What it took | Result |
+|---|---|---|
+| Custom motion per beat (`BeatMotion.tsx`, ≈ 250 lines of Remotion) | About 1 hour by hand. Timings came from the timeline's word frames; layout from the face boxes and safe zones; stills checked by eye, two layout fixes | A kinetic hook; a list built word by word that docks into a progress tracker; a marker-sweep headline per point; a cold turn; the payoff drawn on. The owner: "good" |
+| Sound from motion | Synthesised cues: thump, scratch, plucks on E-G-B, whoosh, ticks, a downward sweep, riser, sparkle. Music muffled during the turn; loudness at −14 LUFS | Replaces the library's game and UI hits the owner called unrelated |
+| Picture | The same timeline rendered from the source's 4K stream; the gold set had stored the 1.5 Mbps 1440p H.264 copy | No upscale in the vertical crop: 4K covers 1080×1920 at 0.89× |
+| Delivery size | `-maxrate 20M` on the final encode | 102 MB, against 309–350 MB for the grain-heavy reels with no cap |
+
+## 2. What the research says
+
+| Finding | Source | Use |
+|---|---|---|
+| Compile/render-error retries are standard; Remotion's own starter kit retries on compile errors | [Remotion: generate code with LLMs](https://www.remotion.dev/docs/ai/generate), [Remotion system prompt](https://www.remotion.dev/docs/ai/system-prompt) | A bounded retry loop on bundling and rendering |
+| Visually grounded repair (the model sees its rendered frames and fixes them) beats error-only feedback | [LogoMotion](https://arxiv.org/html/2405.07065v2), [ReLook](https://huggingface.co/papers/2510.11498.md) | A stills review in the loop |
+| A verification DSL lifts correct motion graphics from 58.8 % (no iteration) to 93.6 % (up to 50 correction rounds) | [MoVer](https://arxiv.org/html/2502.13372v2) | Machine-checkable motion specs, so most checks are code, not taste |
+| Generated motion often compiles and renders yet looks flat or jarring; a clean compile proves the pipeline, not the motion | [HeyGen Code2Video](https://www.heygen.com/research/introducing-code2video-benchmark), [Remotion agentic guide](https://www.digitalapplied.com/blog/video-as-code-remotion-agentic-generation-2026) | A tested primitives kit plus a taste check; don't trust compiles |
+| Self-correction alone gains little; external validation is what works (consistent with quality-harness research Q1) | [ReLook](https://huggingface.co/papers/2510.11498.md), `docs/research/quality-harness-research.md` | Checks are measured; the critic gets evidence, not "improve it" |
+| Open video-to-audio foley exists (MMAudio: 157 M parameters, 8 s of audio in 1.2 s, synchronised to visible events) | [MMAudio](https://github.com/hkchengrex/MMAudio), [paper](https://arxiv.org/pdf/2412.15322) | Later: foley for b-roll clips, after a licence and quality check |
+| Open-source Remotion component libraries exist: Onda (70 components, 18 transitions), SwiftClip (30 vertical templates), RVE (81 templates), Remocn | [Remotion resources](https://www.remotion.dev/docs/resources), [RVE templates](https://github.com/reactvideoeditor/remotion-templates), [SwiftClip](https://github.com/zz41354899/SwiftClip/wiki) | Starting material for the primitives kit, licence-checked first |
+
+## 3. Design
+
+### 3.1 The beat-map contract (engine → Claude)
+Compile already knows every fact the hand-written motion used. It writes `timeline/beats.json`: one record per story item. Per item:
+- **Story:** beat label and the scene it belongs to.
+- **Words:** every kept word with its output start and end frame, and the caption page frames.
+- **Picture:** cut frames, b-roll spans, face boxes per frame span (output coordinates).
+- **Bands and style:** the free bands (top band above the head, lower band between the captions and the bottom safe zone), safe-zone insets, and the style's colour and type tokens.
+
+Motion code never hard-codes a frame. It reads `beats.json` as Remotion props (`at("rehab")`, `item("k4").start`). A story edit, a pause change or a re-timed J/L cut then re-times the motion without Claude writing it again. Partial re-render keeps working, because the motion layer is another overlay layer.
+
+### 3.2 Primitives kit (what Claude composes with)
+A tested Remotion kit in `renderer/src/kit/` holds the moves the manual version needed, each parameterised by text, timing, band, colour and intensity:
+- `Slam`, `Strike`, `MarkerSweep`, `Underline`, `TypeOn`, `Glow`;
+- `Tiles→Dock` (list builder), `Tracker` (progress through a list), `Counter` with a ring, `Callout` draw-on, `SplitReveal`, `ShapeWipe` (transition).
+
+The kit starts from the manual composition, plus licence-checked pieces of the open libraries above. Every primitive reports its sound events and its on-screen box (§3.4, §3.5).
+
+Claude writes **one composition per reel** (`motion/<reel>.tsx`) that arranges kit primitives per beat. It may write a custom component for at most 1–2 hero moments per reel. The finish pass gets the kit's API and three worked examples, starting with the xmEnK composition, as context, alongside Remotion's own system prompt and skills.
+
+### 3.3 Sandbox
+Generated code is TypeScript limited to:
+- imports from `remotion` and `./kit` only (checked before bundling);
+- no `fetch`, filesystem, timers, randomness without a seed, or DOM access outside the composition.
+
+It is bundled and rendered in the existing Remotion renderer, with the same timeouts. A composition that fails to bundle or render gets ≤ 2 repair rounds, each given the compiler or renderer error. After that the reel falls back to the template cards of today's finish plan, so a reel never fails because of motion.
+
+### 3.4 Checks: code first, then a look
+1. **Geometry, from the alpha channel (code, every frame).** Render the motion layer alone with alpha, at quarter resolution. Its non-transparent pixels must not overlap:
+   - the face boxes, dilated by 10 %;
+   - the caption page boxes;
+   - the safe-zone margins (Instagram's right rail, the bottom 420 px).
+
+   This catches what the hand-made pass caught by eye: the payoff overflowing the frame and the tracker running into the right edge. It needs no model.
+2. **Timing (code).** Every primitive's `at` must resolve to a word in `beats.json`, and every beat the style requires (hook, list, turn, payoff for `creator-energetic`) must carry at least one primitive. Nothing may sit on screen with fewer than 8 frames of entry.
+3. **Look (Claude, stills).** Stills at each beat's entry and mid-point, composited over the picture and captions, go to a critic with a fixed rubric: legible in 0.5 s at phone size; hierarchy (one focal element); consistent style across beats; no clash with the b-roll. Each finding cites a still, and fixes go back to the author. At most 2 rounds; this is a check with evidence, not "make it better" (research Q1).
+4. **The owner's eye.** The run writes the side-by-side page (as in `~/Downloads/reel-rerun-xmEnK/`) next to the reel. Owner picks between motion and template versions feed the calibration of check 3.
+
+### 3.5 Sound from motion
+Every kit primitive emits sound events, `(frame, role, intensity)`. Roles:
+- `land`: a slam, stamp or title landing;
+- `scratch`: a strike or marker;
+- `tick`: a tracker step or small reveal;
+- `note`: one tile of a built list; consecutive notes rise;
+- `whoosh`: a dock, wipe or transition;
+- `turn`: the mood change;
+- `rise`: into a payoff;
+- `sparkle`: a final emphasis.
+
+The engine renders the events from a **sound palette** chosen by the style's mood. `reflective` is soft and organic, as in the manual version; `energetic` is punchier. Each palette mixes procedural synthesis (the manual version's generator: licence-free and exactly timed) with licensed one-shots tagged by role and mood.
+
+Two rules:
+- **The music follows the story:** muffled at the turn, open again at the payoff.
+- **The mix is checked:** cues sit 12–20 dB under speech; the `cut_pop` and loudness gates run as today.
+
+MMAudio foley for b-roll comes later, after a licence check.
+
+### 3.6 Source quality
+The gold set stored the YouTube copy the downloader picked (`tools/goldset/build.py`: `bv*[height<=1920][ext=mp4]`), which was 1440p H.264 at 1.5 Mbps. The same video has a 4K VP9 stream at about 7.5 Mbps, frame-aligned (checked: 0-frame offset, correlation 0.9999).
+- **For evaluation:** fetch the best stream (`bv*` without the mp4/height limits) so the comparison with the pro edit is fair.
+- **For clients:** ingest warns when a source is under 0.05 bits per pixel per frame and asks for the camera original (the branch's deblock is the fallback).
+
+### 3.7 Delivery
+Cap the delivery bitrate. Grain is temporal noise, and the creator-energetic reels were 65–74 Mbps (309–350 MB) with no cap. Use `-maxrate 20M -bufsize 40M` at CRF 18 (102 MB in the manual run), or lower the grain strength.
+
+## 4. Plan
+
+| Step | Work | Exit condition |
+|---|---|---|
+| M1 | `beats.json` from compile; the kit extracted from the manual composition (Slam, Strike, MarkerSweep, Underline, TypeOn, Glow, Tiles→Dock, Tracker); delivery bitrate cap; gold downloader fixed to the best stream | The manual xmEnK motion, rebuilt from the kit and reading `beats.json`, renders the same |
+| M2 | Claude writes the composition in the finish pass (kit API + examples); sandbox; bundle/render repair loop; fallback to templates | 6 gold reels each get a composition that renders, or fall back cleanly |
+| M3 | Alpha-mask geometry checks; timing and beat-coverage checks | 0 overlaps on face, captions or safe zones across the gold set |
+| M4 | Sound events from the kit; procedural palette `reflective` + `energetic`; music automation at turn and payoff | Owner listening check: the cues feel tied to the motion on ≥ 5 of 6 reels |
+| M5 | Stills critic with rubric (≤ 2 rounds); side-by-side page per run; owner picks recorded | Owner prefers motion over template versions on ≥ 5 of 6 held-out reels |
+
+M1 and M3 are code with tests. M2, M4 and M5 are judged by the owner on the gold set, re-run with the best-quality sources.
+
+## 5. Risks
+
+| Risk | Mitigation |
+|---|---|
+| Generated code fails to bundle or render | ≤ 2 repair rounds, then template fallback; the reel never fails on motion |
+| Every reel looks alike (one kit) or style drifts between reels | The style's tokens drive the kit; at most 1–2 custom hero moments per reel; owner picks calibrate the critic |
+| Over-animation | The style sets maximum primitives per beat and a "plain" beat with a reason (`creative_intelligence.md` §3.2); the critic flags clutter |
+| Sound fatigue | At most one cue per 1.5 s outside the hook; intensity follows the beat; palette by mood |
+| Cost and time | The composition is one finish-pass output (more tokens, same call); stills and alpha checks are local renders. Budget ≤ $2.5 and ≤ 30 min per reel |
+| Licence of borrowed kit pieces | Each piece passes the licence registry before it ships, like assets |
