@@ -144,7 +144,30 @@ style send the old schema and prompt.
 
 ## 6. Trial (unattended, 3 gold reels, brief `{"style": "list-tips", "language": "en"}`)
 
-_Filled in after the runs (see below)._
+Fresh workspaces, the normal `reel run` of a frozen copy of the branch (`scratchpad/coverage/trial/`, the P0 harness
+reused: `run_trial.py`, `post.py`, `measure_cues.py`, plus a preflight that renders one scene before any spend). No hand
+edits to plans, motion or output. Sources: the two Huberman sources from the P0 trial (ASR spot-check of the first 20 s:
+English); the DOAC source re-fetched with the fixed downloader (`eb076fa`): the P0 copy had an Indonesian dub over
+English speakers, the new one is English (checked the same way).
+
+### Iteration 1 (code 08bcfd6, reel 1 only, then stopped)
+
+Reel 1 (Huberman, happiness) met every target on its first unattended run: speaker 39 %, longest talking head 3.5 s,
+25.2 cuts/min (6 scenes + 1 b-roll; 1 validator fix round: the first plan showed the speaker 61 % with a 6.9 s
+stretch, the fix named the lines and the second plan passed). Cost $2.28, 38.7 min. But it exposed engine bugs, so
+reels 2 and 3 were stopped before any Claude spend and everything re-ran from scratch on the fixed code:
+
+| bug (found by) | fix |
+|---|---|
+| A one-frame flash at the end of every cutaway: over the concatenated base (time base 1/30000) the overlay ended a 1/90000 clip one frame early, so its last frame showed the speaker (Reviewer major; frames 206, 394, 758, 874 measured in the base) | `render.cutaway_overlay`: in reels with scenes the cutaway holds its last frame and is switched on by output frame number. Reproduced with the pinned ffmpeg in a test. Reels without scenes keep the old graph (pinned); **the same lost frame exists in every legacy reel with full-frame b-roll**, see §8 |
+| A list's last point on screen 0.4 s ('Meaning', Reviewer major) | list and icon scenes hold 0.9 s past their last reveal |
+| A scene snapped back to a base cut was clamped to its own old start (found by a new test) | the next-cutaway clamp looks at the other cutaways only |
+| A stack's 1.2 s minimum ran over the next scene's first frames (Reviewer minor) | `compile.clip_to_scenes` |
+| Kit: invisible quote marker on accent, small quote type, a list / icon scene that opens empty (critic notes) | kit polish (commit 0a19d87) |
+
+### Iteration 2 (code 08e159e, all three reels from scratch)
+
+_Filled in below after the runs._
 
 ## 7. What is still weak
 
@@ -164,6 +187,12 @@ _Filled in after the runs._
 - **Output unchanged** for plans without scenes: pinned against 0068ea8 by `test_a_plan_without_coverage_renders_byte_identical`
   (timeline, digest, plan JSON, ffmpeg slice, base render command, overlay slice and props) and by the existing
   `test_legacy_*` pins.
+- **A pre-existing bug the trial found, left as it was for legacy reels:** full-frame b-roll loses its LAST frame (the
+  speaker shows for one frame at the b-roll's end) because the overlay ends the clip on its last timestamp over the
+  1/30000-timebase concatenated base. Reels with designed scenes now use the exact form (`render.cutaway_overlay(...,
+  exact=True)`) for scenes and b-roll alike; reels without scenes keep the old graph, because a plan without coverage must
+  render byte-identically (pinned). Switching every reel to the exact form is a one-word change (`exact=True`), a base
+  re-render per b-roll project, and an update of the `LEGACY` pin for plan "b": recommended, as its own change.
 - **Default finish context:** one neutral line about `scenes` / `coverage`.
 - **Name clash avoided:** the timeline field is `designed`, not `scenes` (that name is the perception scene-cut dict all
   through the renderers); clip prefix `sc_`, asset prefix `scene_`.

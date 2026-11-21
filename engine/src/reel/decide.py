@@ -214,7 +214,7 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "one style direction per creator — keep the same graphic styles across a reel; graphics never sit on the face or the captions.",
              "- Motion track (`motion`, default none; kit elements on words, `band` upper | center | lower; a list built across lines is one group: "
              "`item` = its first line, `to_item` = its last, else \"\"; fill every field, unused ones \"\" / [] / 0 / false; `hide_caption` only on kinetic_stack):",
-             "  - `kinetic_stack` (`text` = 1–4 key words, built word by word from from_word — `reveal_words` [] or one word per stack word; auto-fitted "
+             "  - `kinetic_stack` (`text` = 1–4 key words, ≤ 20 characters in all, built word by word from from_word — `reveal_words` [] or one word per stack word; auto-fitted "
              "to the band; `hide_caption` true, it replaces the caption line; `color_role` colours the last word) — show a line's key idea instead of captioning it;",
              "  - `number_tiles` (`items` = 2–5 short labels, `reveal_words` = the word where each point starts; band lower | center) — each tile pops on "
              "its word and docks into a tracker at the top that fills through the list until to_word; one list at a time;",

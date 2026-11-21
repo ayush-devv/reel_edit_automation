@@ -22,6 +22,7 @@ COLOR_ROLES = {"problem", "answer", "neutral"}
 PROBLEM = "#FF4D5E"  # the problem role's colour; answer = the accent, neutral = the caption base colour
 
 STACK_MAX_WORDS = 4
+STACK_MAX_CHARS = 20  # one line at the reel's biggest type: longer stacks shrank below caption size
 TILES_MAX = 5
 TILE_MAX_CHARS = 18  # one tile label, on one line
 ICON_LABEL_MAX_WORDS = 3

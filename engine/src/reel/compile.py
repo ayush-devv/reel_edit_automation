@@ -921,6 +921,21 @@ def scene_assets(tl: Timeline) -> Timeline:
     return tl.model_copy(update={"assets": assets})
 
 
+def camera_cuts(video: list, scene_cuts: dict[str, list[int]] | None, fps: Fraction) -> list[int]:
+    """Output frames where the source cuts to another camera inside a base shot (perception scene cuts, µs on each clip's
+    own clock, mapped through the shot's source range and speed)."""
+    out = []
+    for c in video:
+        if not c.id.startswith("v_"):
+            continue
+        for t in (scene_cuts or {}).get(c.asset, []):
+            if c.src_in_us < t < c.src_out_us:
+                f = c.at_f + tb.us_to_frame(int((t - c.src_in_us) / (c.speed or 1.0)), fps)
+                if c.at_f < f < c.at_f + c.dur_f:
+                    out.append(f)
+    return out
+
+
 def clip_to_scenes(events: list, designed: list) -> list:
     """Overlay elements (motion, graphics) end where a designed scene begins; one that starts inside a scene is dropped
     (the validator refuses those; this is the frame-exact backstop after minimum durations and edge snaps)."""
@@ -1351,6 +1366,9 @@ def compile_timeline(
 
         full_broll = [(c.at_f, c.at_f + c.dur_f) for c in video if c.id.startswith("br_")]
         base_cuts = [v.at_f for v in video if v.id.startswith("v_") and v.at_f > 0]
+        # camera changes inside a base shot are picture cuts too: a scene starting 5 frames after the source cut to another
+        # camera left those frames of the other person showing (trial reel 3, a Reviewer major); the scene snaps onto them
+        base_cuts = sorted(set(base_cuts) | set(camera_cuts(video, scene_cuts, fps)))
         designed = scene_events(finish, story, by, word_out_frame, fps, total, accent, base_color, full_broll, base_cuts, word_fixes, cap_script)
         for ev in designed:
             s = next(x for x in finish.scenes if x.id == ev.id)

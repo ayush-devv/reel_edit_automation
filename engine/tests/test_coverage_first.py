@@ -385,6 +385,26 @@ def test_a_list_holds_its_last_point_long_enough_to_read():
     assert a.end_f <= b.start_f
 
 
+def test_a_scene_snaps_onto_a_camera_cut_just_before_it():
+    """Trial reel 3: the source cut to the host 5 frames before a scene began, so the host flashed before the scene."""
+    plain = compile_timeline(_story(), _finish(scenes=[_scene()]), WORDS, CLIPS, FPS, IDX)
+    ev = plain.designed[0]
+    shot = next(v for v in plain.video if v.id.startswith("v_") and v.at_f < ev.start_f < v.at_f + v.dur_f)
+    cut_f = ev.start_f - 5  # a camera change inside the shot, 5 frames before the scene
+    cut_us = shot.src_in_us + int((cut_f - shot.at_f) * 1_000_000 / FPS)
+    tl = compile_timeline(_story(), _finish(scenes=[_scene()]), WORDS, CLIPS, FPS, IDX, scene_cuts={shot.asset: [cut_us]})
+    assert tl.designed[0].start_f == cut_f
+    assert compile_timeline(_story(), _finish(scenes=[_scene()]), WORDS, CLIPS, FPS, IDX,
+                            scene_cuts={shot.asset: [cut_us - 400_000]}).designed[0].start_f == ev.start_f  # too far back: no snap
+
+
+def test_a_stack_too_long_for_one_big_line_is_refused():
+    """Trial reel 3: a 27-character stack fitted at caption size on the payoff (a Reviewer major)."""
+    long = STACK.model_copy(update={"text": "LIFESTYLE PULLS THE TRIGGER", "reveal_words": []})
+    assert "motion_text_long" in _codes(errors(validate_finish(_finish(motion=[long]), _story(), WORDS, IDX)))
+    assert "motion_text_long" not in _codes(validate_finish(_finish(motion=[STACK]), _story(), WORDS, IDX))
+
+
 def test_overlay_elements_end_where_a_scene_begins():
     """Trial reel 1: a kinetic_stack's 1.2 s minimum carried 'SATISFACTION' over the next scene's first frames."""
     stack = Motion(id="m1", kind=MotionKind.kinetic_stack, item="k02", to_item="", from_word=18, to_word=18, band=MotionBand.center, style="",

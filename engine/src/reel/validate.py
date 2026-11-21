@@ -1099,6 +1099,12 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
             elif m.reveal_words and len(m.reveal_words) != n_words:
                 issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(m.reveal_words)} reveal words for {n_words} stack words.",
                                     "Give one reveal word per stack word, or [] for an even build."))
+            if len(m.text.strip()) > mo.STACK_MAX_CHARS:
+                # coverage trial reel 3: 'Lifestyle pulls the trigger' fitted into one line at caption size, smaller than the
+                # captions it hid (a Reviewer major on the payoff)
+                issues.append(Issue("motion_text_long", f"{path}.text", f"'{m.text.strip()}' is {len(m.text.strip())} characters: one line of it "
+                                    "would be smaller than the captions it replaces.", f"Keep a stack ≤ {mo.STACK_MAX_CHARS} characters: its 1–3 "
+                                    "key words; leave the rest to the captions (or use a type_scene where the style allows scenes)."))
             if not m.hide_caption:
                 issues.append(Issue("motion_caption_repeat", f"{path}.hide_caption", "The captions repeat the stacked words under it.",
                                     "Set hide_caption true: the stack replaces the caption line.", "warning"))
