@@ -290,7 +290,7 @@ def _compile_hash(ctx: StageContext) -> str:
                                                  "perception/edges.json", "source/manifest.json", "perception/palette.json",
                                                  "broll/index.json", "perception/vad.json", "perception/scenes.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
-                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries"), "v": VERSION}
+                          "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion"), "v": VERSION}
                        | ({"levels": lv} if lv else {}))
 
 
@@ -352,11 +352,16 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tu
 
     pal = _read_json(ctx, "perception", "palette.json") or {}
     palette = [c["hex"] for v in pal.values() for c in (v.get("colors") or [])]
+    before = (tl.captions.tokens.get("emph_color") if tl.captions else None) or "#FFD400"
     tl, adapted = adapt.adapt(tl, ctx.ws.root, palette, locked=set(tokens))
-    if tl.captions and not accent:  # graphics follow the caption emphasis colour that survived adaptation
+    if tl.captions and not accent:  # graphics and motion follow the caption emphasis colour that survived adaptation
         emph = tl.captions.tokens.get("emph_color")
         if emph:
             tl = tl.model_copy(update={"graphics": [g.model_copy(update={"accent": emph}) for g in tl.graphics]})
+            if emph != before:
+                from reel.compile import recolor_accent
+
+                tl = recolor_accent(tl, before, emph)
     return tl, adapted
 
 
