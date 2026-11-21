@@ -98,8 +98,25 @@ def search_pixabay(query: str, *, n: int = 3, key: str | None = None, fetch=_get
 SEARCH = {"pexels": search, "pixabay": search_pixabay}
 
 
+PREF_KEY = {"pexels": "pexels_key", "pixabay": "pixabay_key"}  # fields in Studio's settings file
+
+
+def _saved_keys() -> dict[str, str]:
+    """Keys the owner saved in Studio settings (~/.config/reel/studio_settings.json, chmod 600). Runs started outside
+    Studio (the CLI, the gold eval) used to see no key and silently skipped b-roll. Never logged."""
+    config_dir = Path(os.environ.get("REEL_CONFIG_DIR") or Path.home() / ".config" / "reel")  # tests use a private dir
+    path = Path(os.environ.get("REEL_STUDIO_SETTINGS_FILE") or config_dir / "studio_settings.json")
+    try:
+        prefs = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return {p: str(prefs.get(field) or "") for p, field in PREF_KEY.items()}
+
+
 def available_keys(keys: dict[str, str | None] | None = None) -> dict[str, str]:
-    keys = keys if keys is not None else {p: os.environ.get(env) for p, env in KEY_ENV.items()}
+    if keys is None:
+        saved = _saved_keys()
+        keys = {p: os.environ.get(env) or saved.get(p) for p, env in KEY_ENV.items()}
     return {p: k for p in ORDER if (k := (keys.get(p) or "").strip())}
 
 

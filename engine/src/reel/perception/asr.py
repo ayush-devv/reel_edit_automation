@@ -97,13 +97,18 @@ def _similarity(a: str, b: str) -> float:
     return SequenceMatcher(None, _norm(a), _norm(b)).ratio()
 
 
-def apply_vocabulary(words: list[Word], vocabulary: list[str]) -> list[Word]:
-    """Correct near-misses of known names; flag unconfirmed name-like words for the proof list.
+def apply_vocabulary(words: list[Word], vocabulary: list[str], seen: list[str] | None = None) -> list[Word]:
+    """Correct near-misses of the owner's names (`vocabulary`, trusted); flag unconfirmed name-like words for the proof list.
 
-    A misheard brand often has *high* ASR confidence ("DearMa" → "Dioma" at p≈0.9), so
-    confidence alone is not enough (ADR-0021).
+    A misheard brand often has *high* ASR confidence ("DearMa" → "Dioma" at p≈0.9), so confidence alone is not
+    enough (ADR-0021). `seen` (on-screen text) only confirms exact matches: it never rewrites speech — burned-in
+    subtitles turned "you" into "YOU'D" ×18 and "they" into "THE" in a gold reel. An ordinary English word is never
+    rewritten, and everyday words and well-known names (lexicon) are never flagged.
     """
-    terms = sorted({t for term in vocabulary for t in term.split() if len(_norm(t)) >= 3}, key=str.casefold)
+    from reel import lexicon
+
+    terms = sorted({t for term in vocabulary for t in term.split() if len(_norm(t)) >= 4}, key=str.casefold)
+    confirmed = {_norm(t) for term in [*vocabulary, *(seen or [])] for t in term.split() if _norm(t)}
     out = []
     for k, w in enumerate(words):
         stripped = w.text.strip(".,!?;:\"'।॥")
@@ -112,17 +117,20 @@ def apply_vocabulary(words: list[Word], vocabulary: list[str]) -> list[Word]:
         prev_is_filler = k > 0 and (words[k - 1].filler or _norm(prev) in EN_FILLERS)
         sentence_start = (k == 0 or prev.endswith((".", "?", "!", "।")) or words[k - 1].clip != w.clip
                           or (prev_is_filler and prev.endswith(",")))
-        name_like = stripped[:1].isupper() and not sentence_start and stripped not in ("I", "I'm", "I'll", "I've")
+        ordinary = lexicon.is_common(stripped)
+        known = _norm(stripped) in confirmed or lexicon.is_known_name(stripped)
+        name_like = (stripped[:1].isupper() and not sentence_start and stripped not in ("I", "I'm", "I'll", "I've")
+                     and not ordinary and not known)
         best, score = None, 0.0
         for t in terms:
             s = _similarity(stripped, t)
             if s > score:
                 best, score = t, s
         update: dict = {}
-        if best and score >= AUTO_CORRECT and _norm(stripped) != _norm(best):
+        if best and score >= AUTO_CORRECT and _norm(stripped) != _norm(best) and not ordinary:
             update = {"original_text": w.text, "text": best + tail, "vocab_suggestion": best}
-        elif best and _norm(stripped) == _norm(best):
-            pass  # confirmed by the vocabulary
+        elif (best and _norm(stripped) == _norm(best)) or known:
+            pass  # confirmed by the vocabulary, the on-screen text or the lexicon
         elif name_like or (best and score >= SUGGEST and len(_norm(stripped)) >= 4):
             if name_like or w.low_conf:
                 update = {"vocab_suspect": True, "vocab_suggestion": best if score >= SUGGEST else None}
@@ -130,13 +138,15 @@ def apply_vocabulary(words: list[Word], vocabulary: list[str]) -> list[Word]:
     return out
 
 
-def transcribe_clips(clips: list[tuple[str, Path, int]], backend: Backend, *, language: str | None = None, vocabulary: list[str] | None = None) -> WordTable:
-    """clips = [(clip_id, wav_path, duration_us)] in project order → one WordTable with global indices."""
-    prompt = vocabulary_prompt(vocabulary or [])
+def transcribe_clips(clips: list[tuple[str, Path, int]], backend: Backend, *, language: str | None = None, vocabulary: list[str] | None = None,
+                     seen: list[str] | None = None) -> WordTable:
+    """clips = [(clip_id, wav_path, duration_us)] in project order → one WordTable with global indices.
+    `vocabulary` = trusted terms (may correct the ASR); `seen` = on-screen terms (prompt hint and confirmation only)."""
+    prompt = vocabulary_prompt([*(vocabulary or []), *(seen or [])])
     all_words: list[Word] = []
     detected = None
     for clip_id, wav, dur in clips:
         raw, lang = backend.transcribe(wav, language, prompt)
         detected = detected or lang
         all_words.extend(to_words(raw, clip_id, len(all_words), dur))
-    return WordTable(language=language or detected, words=apply_vocabulary(all_words, vocabulary or []))
+    return WordTable(language=language or detected, words=apply_vocabulary(all_words, vocabulary or [], seen or []))

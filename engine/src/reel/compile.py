@@ -379,6 +379,7 @@ def proof_list(tl: Timeline, story: StoryPlan, words: WordTable) -> list[dict]:
     by = words.by_index()
     shots = [c for c in tl.video if c.id.startswith("v_")]
     out = []
+    first_name: dict[str, int] = {}  # a name repeated in the reel is checked once: later copies point at the first
     for it in story.items:
         for i in range(it.word_start, it.word_end + 1):
             w = by[i]
@@ -391,7 +392,31 @@ def proof_list(tl: Timeline, story: StoryPlan, words: WordTable) -> list[dict]:
             f = c.at_f + max(0, min(tb.src_to_out_frame(w.start_us - c.src_in_us, fps, c.speed, c.speed_to, c.src_out_us - c.src_in_us), c.dur_f))
             t = float(Fraction(f) / fps)
             why = ", ".join(r for r, flag in (("unconfirmed name", w.vocab_suspect), ("low confidence", w.low_conf), ("timing", w.suspect)) if flag)
-            out.append({"i": w.i, "text": w.text, "suggestion": w.vocab_suggestion, "frame": f, "at": f"{int(t // 60)}:{t % 60:05.2f}", "why": why})
+            entry = {"i": w.i, "text": w.text, "suggestion": w.vocab_suggestion, "frame": f, "at": f"{int(t // 60)}:{t % 60:05.2f}", "why": why}
+            if w.vocab_suspect and not (w.low_conf or w.suspect):
+                key = _bare(w.text)
+                if key in first_name:
+                    entry["same_as"] = first_name[key]
+                else:
+                    first_name[key] = w.i
+            out.append(entry)
+    return out
+
+
+def expand_name_fixes(fixes: dict[int, str], words: WordTable) -> dict[int, str]:
+    """A correction the owner made to one occurrence of an unconfirmed name applies to every occurrence of that name
+    (proof_list checks a repeated name once)."""
+    by = words.by_index()
+    out = dict(fixes)
+    for i, text in fixes.items():
+        w = by.get(i)
+        if w is None or not w.vocab_suspect:
+            continue
+        key = _bare(w.text)
+        for other in words.words:
+            if other.i not in out and other.vocab_suspect and _bare(other.text) == key:
+                tail = other.text[len(other.text.rstrip(PUNCT)):]
+                out[other.i] = text.rstrip(PUNCT) + tail
     return out
 
 

@@ -19,7 +19,7 @@ from reel.schemas.perception import WordTable
 from reel.workspace import atomic_write_json, file_fingerprint, hash_inputs
 
 log = logging.getLogger(__name__)
-VERSION = 1
+VERSION = 2  # 2: on-screen text only confirms words, never rewrites them; lexicon keeps everyday words off the proof list
 OUTPUTS = ("words", "segments", "vad", "scenes", "faces", "energy", "prosody", "palette", "ocr")
 
 
@@ -68,7 +68,7 @@ def _run(ctx: StageContext) -> dict:
     ocr_texts = [i["text"] for v in ocr_out.values() for i in (v.get("items") or [])]
     brief = brief_mod.load_brief(ctx.options.get("brief"))
     brand = brief_mod.load_brand(ctx.options.get("brand"))
-    vocab = brief_mod.vocabulary(brief, brand, ocr_texts)
+    vocab, seen = brief_mod.vocabulary_sources(brief, brand, ocr_texts)  # on-screen text only confirms, never rewrites
 
     # 2. ASR (fatal on failure)
     t0 = time.time()
@@ -83,7 +83,7 @@ def _run(ctx: StageContext) -> dict:
 
         engine = config.ASR_ENGINES.get(requested or "en", config.ASR_ENGINES["en"])
         backend = bakeoff.engines([engine])[engine]
-    words = asr.transcribe_clips(wavs, backend, language=language, vocabulary=vocab)
+    words = asr.transcribe_clips(wavs, backend, language=language, vocabulary=vocab, seen=seen)
     timings["asr"] = round(time.time() - t0, 2)
 
     # 3. VAD + filler spans, audio energy

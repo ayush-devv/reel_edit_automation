@@ -80,12 +80,18 @@ def _stock_dir(ctx: StageContext) -> Path:
     return ctx.ws.path("stock", "clips")
 
 
+def _stock_wanted(ctx: StageContext) -> bool:
+    """Stock b-roll is on unless the run switches it off (`--no-stock`, Studio's unticked box): without it the Editor's
+    b-roll menu was empty in every gold reel. With no key saved the stage records `skipped: no stock key`."""
+    return ctx.options.get("stock") is not False
+
+
 def _stock_hash(ctx: StageContext) -> str:
     """Hash the inputs that produce the searches, never the search results (Pexels changes over time):
     a rerun with the same talk and brief keeps the clips it already has."""
     from reel import stock
 
-    if not ctx.options.get("stock"):
+    if not _stock_wanted(ctx):
         return "off"
     return hash_inputs({"summary": _fp(ctx, "tables/summary.md"), "brief": _opt_file(ctx.options.get("brief")),
                         "keys": sorted(stock.available_keys()), "caps": [stock.MAX_PER_QUERY, stock.MAX_CLIPS],
@@ -95,7 +101,7 @@ def _stock_hash(ctx: StageContext) -> str:
 def _stock(ctx: StageContext) -> dict:
     from reel import stock
 
-    if not ctx.options.get("stock"):
+    if not _stock_wanted(ctx):
         return {"status": "off"}
     brief = ctx.options.get("brief")
     if brief and Path(brief).exists() and not ctx.ws.path("brief.json").exists():
@@ -108,7 +114,7 @@ def _stock(ctx: StageContext) -> dict:
 
 
 STOCK = Stage(name="stock", input_hash=_stock_hash, run=_stock,
-              outputs=lambda ctx: [ctx.ws.path("stock", "status.json")] if ctx.options.get("stock") else [])
+              outputs=lambda ctx: [ctx.ws.path("stock", "status.json")] if _stock_wanted(ctx) else [])
 
 
 # ------------------------------------------------------------------ b-roll pool: the client's folder + this project's stock clips
@@ -116,7 +122,7 @@ STOCK = Stage(name="stock", input_hash=_stock_hash, run=_stock,
 
 def _broll_folders(ctx: StageContext) -> list[Path]:
     folders = [Path(ctx.options["broll"])] if ctx.options.get("broll") else []
-    if ctx.options.get("stock") and _stock_dir(ctx).is_dir():
+    if _stock_wanted(ctx) and _stock_dir(ctx).is_dir():
         folders.append(_stock_dir(ctx))
     return folders
 
@@ -333,7 +339,9 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tu
     """A finish plan → the timeline the renderers read (brand overrides, proof fixes, caption adaptation). The compile
     stage and the hook preview's alternative look both use it, so a preview is exactly what the full render would be."""
     family, tokens = brief_mod.brand_caption_overrides(inp.brand)
-    fixes = {int(k): v["text"] for k, v in (_read_json(ctx, "qa", "proof_confirmed.json") or {}).items() if v.get("text")}
+    from reel.compile import expand_name_fixes
+
+    fixes = expand_name_fixes({int(k): v["text"] for k, v in (_read_json(ctx, "qa", "proof_confirmed.json") or {}).items() if v.get("text")}, inp.words)
     logo = _brand_logo(ctx, inp.brand)
     accent = (inp.brand.colors.accent or inp.brand.colors.primary) if inp.brand else None
     tl = compile_timeline(story, fin, inp.words, inp.clips, inp.fps, inp.idx, edges=inp.edges, brand_family=family, brand_tokens=tokens,

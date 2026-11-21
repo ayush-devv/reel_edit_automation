@@ -263,7 +263,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     absolute = lambda p: str(Path(p).resolve()) if p else None  # noqa: E731
     options = {"input": str(src), "fps": args.fps, "encoder": args.encoder, "language": args.language,
                "brief": absolute(args.brief), "brand": absolute(args.brand), "asr_repo": args.asr_repo, "skip_visual": args.skip_visual,
-               "broll": absolute(args.broll), "reference": absolute(args.reference), "stock": bool(args.stock)}
+               "broll": absolute(args.broll), "reference": absolute(args.reference), "stock": args.stock}  # None = on when a key is saved
     options["skip_review"] = args.skip_review
     options["voice_enhance"] = not args.no_voice_enhance
     if getattr(args, "clip_length", None):
@@ -842,7 +842,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--skip-review", action="store_true", help="QA gates only, no Reviewer call")
     p.add_argument("--reference", help="a finished reel the client likes: its pacing, captions and colour become the style to match")
     p.add_argument("--broll", help="folder of client b-roll clips (conformed, described by Claude, offered to the Editor)")
-    p.add_argument("--stock", action="store_true", help="find stock b-roll on Pexels for this talk at edit time (needs PEXELS_API_KEY)")
+    p.add_argument("--stock", dest="stock", action="store_true", default=None,
+                   help="find stock b-roll for this talk at edit time (the default when a Pixabay/Pexels key is saved)")
+    p.add_argument("--no-stock", dest="stock", action="store_false", help="no stock b-roll for this edit")
     p.add_argument("--story-checkin", action=argparse.BooleanOptionalAction, default=None,
                    help="stop after the story pass for the owner's check-in (`reel checkin`); default: the brand kit's "
                         "`story_checkin`, on a project's first run only")

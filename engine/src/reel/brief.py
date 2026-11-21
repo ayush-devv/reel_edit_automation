@@ -158,17 +158,31 @@ def load_brand(path: str | Path | None) -> Brand | None:
     return Brand.model_validate_json(Path(path).read_text()) if path else None
 
 
-def vocabulary(brief: Brief | None, brand: Brand | None, ocr_texts: list[str] | None = None) -> list[str]:
-    """Terms the ASR must spell right (ADR-0021): brief + brand + on-screen text."""
-    terms: list[str] = []
+def vocabulary_sources(brief: Brief | None, brand: Brand | None, ocr_texts: list[str] | None = None) -> tuple[list[str], list[str]]:
+    """(trusted, seen) spelling terms for the ASR (ADR-0021).
+
+    trusted = what the owner wrote (brief product names, vocabulary, client; brand client): the ASR may be corrected
+    toward these. seen = name-like tokens from the footage's on-screen text: OCR is noisy ("HIUMAN") and burned-in
+    subtitles are full of ordinary words ("THE", "YOU'D"), so these only confirm a word the ASR heard the same way —
+    they never rewrite speech. Only tokens of ≥ 4 letters that are not ordinary English words count."""
+    from reel import lexicon
+
+    trusted: list[str] = []
     if brief:
-        terms += brief.product_names + brief.vocabulary + ([brief.client] if brief.client else [])
+        trusted += brief.product_names + brief.vocabulary + ([brief.client] if brief.client else [])
     if brand:
-        terms.append(brand.client)
+        trusted.append(brand.client)
+    seen: list[str] = []
     for t in ocr_texts or []:
-        # keep capitalised tokens from on-screen text (names, brands), skip long sentences
-        terms += [tok.strip(".,!?:;") for tok in t.split() if tok[:1].isupper() and len(tok) > 2][:5]
-    return terms
+        toks = [tok.strip(".,!?:;\"'()") for tok in t.split()]
+        seen += [tok for tok in toks if tok[:1].isupper() and sum(ch.isalpha() for ch in tok) >= 4 and not lexicon.is_common(tok)][:5]
+    return [t for t in trusted if t], seen
+
+
+def vocabulary(brief: Brief | None, brand: Brand | None, ocr_texts: list[str] | None = None) -> list[str]:
+    """All spelling hints (trusted + seen), e.g. for the Whisper initial prompt."""
+    trusted, seen = vocabulary_sources(brief, brand, ocr_texts)
+    return trusted + seen
 
 
 def brand_caption_overrides(brand: Brand | None) -> tuple[str | None, dict[str, str]]:

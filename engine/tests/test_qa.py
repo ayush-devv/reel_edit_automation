@@ -106,6 +106,22 @@ def test_proof_words_gate_respects_confirmations():
     assert qa.proof_words(proof, {"7": {"ok": True, "text": "DearMa"}}).ok
 
 
+def test_a_repeated_name_is_checked_once_and_a_fix_reaches_every_mention():
+    """Gold reel GLP: "GLP" was flagged 5 times, so the owner had five checks for one word."""
+    from reel.compile import expand_name_fixes
+    from reel.schemas.perception import Word, WordTable
+
+    proof = [{"i": 3, "text": "GLP", "at": "0:00.60", "why": "unconfirmed name"},
+             {"i": 40, "text": "GLP,", "at": "0:20.10", "why": "unconfirmed name", "same_as": 3},
+             {"i": 51, "text": "and", "at": "0:31.00", "why": "low confidence"}]
+    g = qa.proof_words(proof, {})
+    assert not g.ok and len(g.measured["open"]) == 2  # GLP once + the low-confidence word
+    assert qa.proof_words(proof, {"3": {"ok": True}, "51": {"ok": True}}).ok
+    words = WordTable(words=[Word(i=i, clip="c01", text=t, start_us=i * 10, end_us=i * 10 + 5, vocab_suspect=s)
+                             for i, t, s in ((3, "GLP", True), (40, "GLP,", True), (41, "glp", False), (51, "and", False))])
+    assert expand_name_fixes({3: "GLP-1"}, words) == {3: "GLP-1", 40: "GLP-1,"}  # same name, keeps its comma
+
+
 def test_calibration_report(tmp_path):
     for k, (owner, rev, failed) in enumerate([(True, True, []), (True, True, ["dead_air"]), (False, True, ["caption_contrast"]), (False, False, [])]):
         d = tmp_path / f"p{k}" / "qa"

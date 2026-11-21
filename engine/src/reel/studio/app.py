@@ -1240,6 +1240,8 @@ def _run_args(ws: Path, opts: dict, force: str | None = None) -> list[str]:
         args.append("--skip-visual")
     if opts.get("stock"):
         args.append("--stock")
+    elif opts.get("stock") is False:  # the owner unticked it: stock is now on by default, so say so explicitly
+        args.append("--no-stock")
     if opts.get("preview_first"):
         args.append("--preview-first")
     if opts.get("story_checkin"):

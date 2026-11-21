@@ -272,7 +272,8 @@ def numbers_match(fin, story, words) -> GateResult:
 
 
 def proof_words(proof: list[dict], confirmed: dict) -> GateResult:
-    open_ = [p for p in proof if str(p["i"]) not in confirmed]
+    # a repeated unconfirmed name (`same_as`) follows its first occurrence: one check per name, not per mention
+    open_ = [p for p in proof if str(p["i"]) not in confirmed and "same_as" not in p]
     return GateResult("proof_words", not open_, mode="block",
                       detail=(f"{len(open_)} unconfirmed caption word(s): " + ", ".join(f"{p['at']} “{p['text']}” ({p['why']})" for p in open_)) if open_ else "all caption words confirmed",
                       at=[p["at"] for p in open_], measured={"open": open_})

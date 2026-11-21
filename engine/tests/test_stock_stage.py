@@ -6,6 +6,7 @@ No network: the Claude caller and the Pexels fetch are fakes.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -115,14 +116,18 @@ def test_failures_never_stop_the_edit(tmp_path):
     assert out["status"] == "empty" and out["clips"] == []
 
 
-def test_stage_is_off_by_default_and_hashes_inputs_not_results(tmp_path, monkeypatch):
+def test_stage_is_on_unless_switched_off_and_hashes_inputs_not_results(tmp_path, monkeypatch):
+    """Gold reels had an empty b-roll menu: the stage ran only when asked. Now it runs unless switched off."""
     ws = Workspace.create(tmp_path / "p")
     (ws.root / "tables").mkdir(parents=True, exist_ok=True)
     (ws.root / "tables" / "summary.md").write_text("A talk about sugar in juice.")
-    off = StageContext(ws=ws, options={})
+    off = StageContext(ws=ws, options={"stock": False})
     assert edit.STOCK.input_hash(off) == "off" and edit.STOCK.run(off) == {"status": "off"} and edit.STOCK.outputs(off) == []
+    default = StageContext(ws=ws, options={})
+    assert edit.STOCK.input_hash(default) != "off" and edit.STOCK.outputs(default)  # not asked either way: on
 
     monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    monkeypatch.delenv("PIXABAY_API_KEY", raising=False)
     on = StageContext(ws=ws, options={"stock": True})
     no_key = edit.STOCK.input_hash(on)
     monkeypatch.setenv("PEXELS_API_KEY", "k")
@@ -154,7 +159,7 @@ def test_stage_writes_status_and_broll_indexes_both_folders(tmp_path, monkeypatc
     monkeypatch.setattr(edit.project, "project_fps", lambda w: 25)
     edit.BROLL.run(ctx)
     assert [f.name for f in calls["folders"]] == ["client", "clips"]
-    assert edit.BROLL.outputs(StageContext(ws=ws, options={})) == []
+    assert edit.BROLL.outputs(StageContext(ws=ws, options={"stock": False})) == []  # no client folder, stock switched off
 
 
 @pytest.mark.parametrize("flag", [True, False])
@@ -162,4 +167,26 @@ def test_run_args_carry_the_stock_switch(tmp_path, flag):
     from reel.studio.app import _run_args
 
     args = _run_args(tmp_path, {"input": "/x", "stock": flag})
-    assert ("--stock" in args) is flag
+    assert ("--stock" in args) is flag and ("--no-stock" in args) is (not flag)  # unticked must say so: on is the default
+
+
+def test_keys_saved_in_studio_settings_reach_runs_started_outside_studio(tmp_path, monkeypatch):
+    import os
+
+    monkeypatch.delenv("PEXELS_API_KEY", raising=False)
+    monkeypatch.delenv("PIXABAY_API_KEY", raising=False)
+    assert stock.available_keys() == {}  # the test config dir has no settings file
+    (Path(os.environ["REEL_CONFIG_DIR"]) / "studio_settings.json").write_text(json.dumps({"pixabay_key": "saved", "pexels_key": ""}))
+    assert stock.available_keys() == {"pixabay": "saved"}
+    monkeypatch.setenv("PIXABAY_API_KEY", "env")
+    assert stock.available_keys() == {"pixabay": "env"}  # the environment still wins
+
+
+def test_cli_stock_switch_is_three_way(monkeypatch):
+    from reel import cli
+
+    seen = []
+    monkeypatch.setattr(cli, "_cmd_run", lambda args: seen.append(args.stock) or 0)
+    for extra in ([], ["--stock"], ["--no-stock"]):
+        cli.main(["run", "/x", "--project", "/p", *extra])
+    assert seen == [None, True, False]  # not given = on when a key is saved

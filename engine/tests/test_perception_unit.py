@@ -50,7 +50,44 @@ def test_brief_brand_vocabulary():
     b = Brief(project="p", client="DearMa", product_names=["Wortham Studio"], vocabulary=["Mansa"])
     br = Brand(client="Wortham")
     v = vocabulary(b, br, ["Just come to Wortham", "the end"])
-    assert {"Wortham Studio", "Mansa", "DearMa", "Wortham", "Just"} <= set(v)
+    assert {"Wortham Studio", "Mansa", "DearMa", "Wortham"} <= set(v)
+    assert "Just" not in v  # an ordinary word on screen is not a name
+
+
+def test_on_screen_text_never_rewrites_speech():
+    """Gold reel DOAC Cz-sb: burned-in subtitles put THE / YOU'D / EVERY / HIUMAN in the vocabulary, and the ASR's
+    correct "you", "they", "ever", "human" (p ≥ 0.99) were rewritten 37 times."""
+    from reel.brief import vocabulary_sources
+    from reel.perception.asr import apply_vocabulary
+
+    trusted, seen = vocabulary_sources(None, None, ["THE HONEYPOT", "YOU'D NEVER", "EVERY HIUMAN", "Megaspeed"])
+    assert trusted == [] and "THE" not in seen and "YOU'D" not in seen and "EVERY" not in seen
+    assert "Megaspeed" in seen and "HONEYPOT" not in seen  # "HIUMAN" passes the filter (not a word) but may only confirm
+    heard = ["so", "you", "said", "they", "would", "ever", "sell", "the", "human", "data", "to", "Megaspeed."]
+    words = [W(k, t, k * 10, k * 10 + 5) for k, t in enumerate(heard)]
+    out = apply_vocabulary(words, trusted, [*seen, "HIUMAN", "THE", "YOU'D", "EVERY"])
+    assert [w.text for w in out] == heard and not any(w.original_text for w in out)  # nothing rewritten
+    assert not out[11].vocab_suspect  # an unknown name confirmed by the on-screen text
+
+
+def test_ordinary_words_and_known_names_stay_off_the_proof_list():
+    from reel.perception.asr import apply_vocabulary
+
+    text = ["He", "said", "When", "they", "came", "from", "Harvard", "and", "the", "FBI", "and", "AI", "No", "Megaspeed", "right"]
+    out = apply_vocabulary([W(k, t, k * 10, k * 10 + 5) for k, t in enumerate(text)], [])
+    flagged = [w.text for w in out if w.vocab_suspect]
+    assert flagged == ["Megaspeed"]  # When / No (ordinary), Harvard (known), FBI / AI (acronyms) are not flagged
+    fixed = apply_vocabulary([W(0, "we", 0, 1), W(1, "use", 2, 3), W(2, "Dearmah", 4, 5), W(3, "every", 6, 7)], ["DearMa", "Everyday Studio"])
+    assert fixed[2].text == "DearMa" and fixed[3].text == "every"  # a trusted brand is still fixed; ordinary words never are
+
+
+def test_lexicon():
+    from reel import lexicon
+
+    assert lexicon.is_common("you") and lexicon.is_common("THE") and lexicon.is_common("When") and lexicon.is_common("oranges")
+    assert not lexicon.is_common("Megaspeed") and not lexicon.is_common("HIUMAN")
+    assert lexicon.is_known_name("FBI") and lexicon.is_known_name("AI") and lexicon.is_known_name("Harvard")
+    assert not lexicon.is_known_name("Megaspeed")
 
 
 def test_segments_split_rules():
