@@ -407,30 +407,73 @@ def _ellipse_segmenter(empty: bool = False):
 
 @pytest.mark.integration
 @pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
-def test_cutout_pass_replaces_the_background_only_inside_its_window(mezz_root, tmp_path):
+@pytest.mark.parametrize("bg", ["color", "gradient", "blur", "dark", "broll", "original"])
+def test_cutout_pass_replaces_the_background_only_inside_its_window(mezz_root, tmp_path, bg):
     import shutil
 
     from reel import cutout, tools
+    from reel.schemas.timeline import Asset, AssetKind, CutoutEvent
+
+    plain = _render(mezz_root, "plain")
+    base = tmp_path / "render" / "base.mov"
+    base.parent.mkdir()
+    shutil.copyfile(plain, base)
+    assets = {}
+    if bg == "broll":  # a 2 s 16:9 clip from the menu, cover-scaled behind the speaker
+        clip = tmp_path / "br.mp4"
+        tools.ffmpeg(["-y", "-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25:duration=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)])
+        assets = {"br": Asset(id="br", kind=AssetKind.video, uri=str(clip))}
+    tl = _tl(cutouts=[CutoutEvent(id="c1", start_f=40, end_f=64, background=bg, color="#2040C0", color2="#101830",
+                                  asset="br" if bg == "broll" else "")])
+    tl.assets.update(assets)
+    meta = cutout.apply(tl, base, mezz_root, face_spans=[{"start_f": 0, "end_f": 80, "box": {"x": 0.4, "y": 0.3, "w": 0.2, "h": 0.2}}],
+                        segment=_ellipse_segmenter())
+    (w,) = meta["windows"]
+    assert w["applied"] and w["face_inside"] == 1.0 and (base.parent / "mattes" / "c1.mkv").exists(), w
+    assert len(tools.ffprobe_frame_times(base)) == tl.duration_f
+    assert np.array_equal(_decode(base), _decode(plain))  # the audio is remuxed untouched
+    a, b = _frames(base, [30, 39, 52, 64, 70]), _frames(plain, [30, 39, 52, 64, 70])
+    for f in (30, 39, 64, 70):
+        assert np.abs(a[f] - b[f]).max() <= 2, f
+    corner, centre = a[52][10:40, 10:40], a[52][200:280, 120:150]
+    assert np.abs(centre - b[52][200:280, 120:150]).mean() < 6  # the person (inside the matte) untouched
+    if bg == "color":
+        assert abs(corner[..., 2].mean() - 0xC0 * 0.95) < 30 and corner[..., 0].mean() < 60  # the new background
+    elif bg != "original":
+        assert np.abs(corner - b[52][10:40, 10:40]).mean() > 8  # the background changed
+    assert cutout.gate_result(base.parent).ok
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg")
+def test_a_failing_cutout_leaves_the_render_as_shot(mezz_root, tmp_path):
+    import shutil
+
+    from reel import cutout
     from reel.schemas.timeline import CutoutEvent
 
     plain = _render(mezz_root, "plain")
     base = tmp_path / "render" / "base.mov"
     base.parent.mkdir()
     shutil.copyfile(plain, base)
-    tl = _tl(cutouts=[CutoutEvent(id="c1", start_f=40, end_f=64, background="color", color="#2040C0")])
-    meta = cutout.apply(tl, base, mezz_root, face_spans=[{"start_f": 0, "end_f": 80, "box": {"x": 0.4, "y": 0.3, "w": 0.2, "h": 0.2}}],
-                        segment=_ellipse_segmenter())
-    (w,) = meta["windows"]
-    assert w["applied"] and w["face_inside"] == 1.0 and (base.parent / "mattes" / "c1.mkv").exists()
-    assert len(tools.ffprobe_frame_times(base)) == tl.duration_f
-    assert np.array_equal(_decode(base), _decode(plain))  # the audio is remuxed untouched
-    a, b = _frames(base, [30, 39, 50, 64, 70]), _frames(plain, [30, 39, 50, 64, 70])
-    for f in (30, 39, 64, 70):
-        assert np.abs(a[f] - b[f]).max() <= 2, f
-    corner, centre = a[50][10:40, 10:40], a[50][200:280, 120:150]
-    assert abs(corner[..., 2].mean() - 0xC0 * 0.95) < 30 and corner[..., 0].mean() < 60  # the new background (vignette-free here)
-    assert np.abs(centre - b[50][200:280, 120:150]).mean() < 6  # the person (inside the matte) untouched
-    assert cutout.gate_result(base.parent).ok
+    before = base.read_bytes()
+
+    def broken(frames):
+        raise RuntimeError("model crashed")
+
+    meta = cutout.apply(_tl(cutouts=[CutoutEvent(id="c1", start_f=40, end_f=64, background="gradient")]), base, mezz_root, segment=broken)
+    assert not meta["windows"][0]["applied"] and "model crashed" in meta["windows"][0]["why"] and base.read_bytes() == before
+    assert not cutout.gate_result(base.parent).ok
+
+
+def test_cutout_never_stacks_on_a_behind_hook_title():
+    from reel.schemas.plan import HookTitle
+    from reel.validate import validate_finish
+
+    fin = _finish(cutouts=[_cut("c1", "k01", 10, 13)], hook_title=HookTitle(text="One money trick", style="behind", reason="r"))
+    assert "cutout_under_behind_title" in _codes(validate_finish(fin, _story(STORY5), WORDS, IDX))
+    fin = fin.model_copy(update={"hook_title": HookTitle(text="One money trick", style="card", reason="r")})
+    assert "cutout_under_behind_title" not in _codes(validate_finish(fin, _story(STORY5), WORDS, IDX))
 
 
 @pytest.mark.integration

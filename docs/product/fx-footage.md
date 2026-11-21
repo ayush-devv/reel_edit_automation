@@ -144,7 +144,7 @@ clear of the background"). A bad cut-out never reaches the reel.
 
 `overlay.composite` takes the list. Each window adds its own behind layer, its matte and a **separately seeked** input
 of `base.mov` (ProRes is all-intra, so the seek is exact). It doesn't split and trim one decoded stream, which would
-buffer every frame before a late window. With only a hook title the filter string is the same as today (pinned).
+buffer every frame before a late window. With only a hook title, composite takes the old code path unchanged (a dict, not a list); that path has no pinning test.
 `dub.py` passes its single window through the same path.
 
 ## 5. Validation (`validate.py`; rules only for new kinds and fields, so cached legacy plans stay valid)
@@ -290,7 +290,7 @@ On the whole gold reel (40 s, 1208 frames), the demo plan added these to the bas
 zoom blur, a 2.6 s backdrop, and a 1.4 s cut-out with text behind the speaker.
 - Base render: 87.6 s before, 62.6–104.7 s after. The spread is CPU contention from the trial; the transitions
   themselves cost a few seconds.
-- Cut-out pass: 18–46 s for the 41-frame window. The MODNet matte took 7.6–21.7 s of it.
+- Cut-out pass: 18–46 s for the 41-frame window before the half-size blurs; 15.5 s in the final run (matte 6.0 s, about 0.15 s a frame).
 - Behind layer: one more overlay render of 41 frames.
 
 Audio of the before and after renders is byte-identical (md5 of the PCM in `base.mov` and of the AAC in the
@@ -307,7 +307,7 @@ delivery).
 - Cut-out windows next to a cut are clamped away from the transition windows. A window clamped to under 0.5 s is
   dropped by compile. The validator's 1 s minimum applies to the words, before clamping.
 - No faces.json: the cut-out refuses, with a "no face data" fix.
-- The MODNet weights can't be fetched (offline): every cut-out window stays as shot, `render/cutout.json` says why,
+- The MODNet weights can't be fetched (offline), or one window fails (model, encode, splice): that window stays as shot, `render/cutout.json` says why,
   and the `cutout_matte` gate warns. The render never fails over a cut-out.
 - A cut-out text whose cut-out was refused gets no behind layer: words behind the head with a bad matte would show
   the halo.

@@ -97,6 +97,23 @@ def _broll_frames(path: Path, src_in_us: int, n: int, fps: Fraction, w: int, h: 
 # ------------------------------------------------------------------ the matte
 
 
+def _guided(rgb: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """Guided filter of `p` with the frame as the guide: OpenCV's colour-guided one (opencv-contrib, which mediapipe
+    pulls in), else the grey-guided filter of He et al. written out with box filters."""
+    import cv2
+
+    if hasattr(cv2, "ximgproc"):
+        return cv2.ximgproc.guidedFilter(rgb.astype(np.float32) / 255, p, GUIDED_R, GUIDED_EPS)
+    i = cv2.cvtColor(rgb, cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+    k = (2 * GUIDED_R + 1, 2 * GUIDED_R + 1)
+    mi, mp = cv2.boxFilter(i, -1, k), cv2.boxFilter(p, -1, k)
+    cov = cv2.boxFilter(i * p, -1, k) - mi * mp
+    var = cv2.boxFilter(i * i, -1, k) - mi * mi
+    a = cov / (var + GUIDED_EPS)
+    b = mp - a * mi
+    return cv2.boxFilter(a, -1, k) * i + cv2.boxFilter(b, -1, k)
+
+
 def refine(rgb: np.ndarray, prob: np.ndarray, prev: np.ndarray | None, prev_rgb: np.ndarray | None) -> np.ndarray:
     """Model probability (any size) → a refined alpha at frame size: upsample, temporal EMA (reset where the frame
     moves), guided filter on the frame, choke ramp, feather."""
@@ -109,7 +126,7 @@ def refine(rgb: np.ndarray, prob: np.ndarray, prev: np.ndarray | None, prev_rgb:
         moving = cv2.blur(diff, (15, 15)) > MOTION_RESET
         k = np.where(moving, 1.0, EMA).astype(np.float32)
         up = k * up + (1 - k) * prev
-    g = cv2.ximgproc.guidedFilter(rgb.astype(np.float32) / 255, up, GUIDED_R, GUIDED_EPS)
+    g = _guided(rgb, up)
     lo, hi = CHOKE
     a = np.clip((g - lo) / (hi - lo), 0, 1)
     a = a * a * (3 - 2 * a)
@@ -333,13 +350,23 @@ def apply(tl, base: Path, root: Path, face_spans: list[dict] | None = None, segm
     windows, chunks = [], []
     try:
         for ev in tl.cutouts:
-            chunk = work / f"{ev.id}.mov"
-            m = window(base, ev, tl, root, chunk, base.parent / "mattes" / f"{ev.id}.mkv", face_centres_for(ev, face_spans or []), segment)
+            chunk, matte_out = work / f"{ev.id}.mov", base.parent / "mattes" / f"{ev.id}.mkv"
+            try:
+                m = window(base, ev, tl, root, chunk, matte_out, face_centres_for(ev, face_spans or []), segment)
+            except Exception as exc:  # noqa: BLE001 — a cut-out is an extra: its line stays as shot, the gate reports it
+                matte_out.unlink(missing_ok=True)
+                m = {"id": ev.id, "start_f": ev.start_f, "end_f": ev.end_f, "applied": False, "why": f"the cut-out pass failed: {exc}"}
             windows.append(m)
             if m["applied"]:
                 chunks.append((ev.start_f, ev.end_f - 1, chunk))
         if chunks:
-            splice_video(base, chunks, tl.duration_f, fps)
+            try:
+                splice_video(base, chunks, tl.duration_f, fps)
+            except Exception as exc:  # noqa: BLE001 — base.mov is replaced only by a verified splice: it is still the plain render
+                for m in windows:
+                    if m.get("applied"):
+                        m.update(applied=False, why=f"the splice failed: {exc}")
+                        (base.parent / "mattes" / f"{m['id']}.mkv").unlink(missing_ok=True)
     finally:
         for f in work.glob("*"):
             f.unlink(missing_ok=True)

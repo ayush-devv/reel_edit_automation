@@ -539,6 +539,12 @@ def validate_fx(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: Indexe
         if s < fx.HOOK_CLEAR_US:
             issues.append(Issue("cutout_in_hook", path, "The cut-out starts in the reel's first second.",
                                 "Let the viewer see the real speaker first: start it later in the hook line, or on a later line."))
+        from reel.compile import TITLE_MAX_US
+
+        if fin.hook_title.style == "behind" and fin.hook_title.text.strip() and s < TITLE_MAX_US:
+            issues.append(Issue("cutout_under_behind_title", path, "The cut-out overlaps the hook title behind the speaker (the opening "
+                                f"{TITLE_MAX_US / 1e6:.0f} s): two behind-the-speaker layers would stack on the same frames.",
+                                "Start the cut-out after the hook title, or give the words to the cut-out's `text` and use a card hook title."))
         if c.item in stacked:
             issues.append(Issue("cutout_on_stack", f"{path}.item", f"Item {c.item} is a split screen.", "Remove the cut-out or the stack layout."))
         bg = c.background.value
