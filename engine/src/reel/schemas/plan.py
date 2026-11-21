@@ -212,6 +212,19 @@ class Graphic(_Strict):
     asset: str = ""  # lottie: the animation id from the Lottie library; else ""
 
 
+# ---- split-screen layouts (finish.layouts; rules in reel.validate.validate_layouts, geometry in reel.framing)
+
+
+class LayoutKind(str, Enum):
+    stack = "stack"  # split screen: the left person on top, the right one below, each crop centred on its own face
+
+
+class Layout(_Strict):
+    item: str  # story item id: every shot of it takes this layout
+    layout: LayoutKind
+    reason: str
+
+
 class FinishPlan(_Strict):
     hook_title: HookTitle
     grade: GradePlan
@@ -223,6 +236,7 @@ class FinishPlan(_Strict):
     music: MusicPlan
     broll: list[Broll]
     knowledge_used: list[str]
+    layouts: list[Layout] = []  # per-item picture layout (validated: two distinct faces through the whole item); default automatic framing
     effects: list[Effect] = []  # footage effects on a word window (validated: limits per type)
     graphics: list[Graphic] = []  # motion graphics in the overlay (validated per kind)
     holds: list[Hold] = []  # freeze frames at the end of an item (a beat to land a punchline, or the final frame)

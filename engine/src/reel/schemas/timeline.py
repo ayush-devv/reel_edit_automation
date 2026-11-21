@@ -69,6 +69,7 @@ class VideoClip(_Strict):
     x: list[Keyframe] = owned("ffmpeg", default_factory=list)  # pan (normalised offset)
     y: list[Keyframe] = owned("ffmpeg", default_factory=list)
     src: Provenance
+    layout: str = owned("ffmpeg", default="")  # "" = automatic framing (crop / tracked / fill / speaker); "stack" = split screen
 
 
 class AudioClip(_Strict):
