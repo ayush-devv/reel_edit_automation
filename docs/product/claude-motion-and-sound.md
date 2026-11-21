@@ -126,6 +126,8 @@ Every kit primitive emits sound events, `(frame, role, intensity)`. Roles:
 
 The engine renders the events from a **sound palette** chosen by the style's mood. `reflective` is soft and organic, as in the manual version; `energetic` is punchier. Each palette mixes procedural synthesis (the manual version's generator: licence-free and exactly timed) with licensed one-shots tagged by role and mood.
 
+Built (2026-11-21): the synthesised half is `reel.sfx_synth`, 52 owned sounds (both moods × the eight roles, 3 variants each; notes as 5 rising pitches). The files go to `assets/sfx/synth/<mood>/` and are git-ignored; the index entries (source `reel synth`, tags `mood:<m>` and `role:<r>`) are committed. `reel assets synth` regenerates the pack offline in about a second, and `reel assets fetch` includes it. Until it has run on a machine, the loader leaves the entries out, as it does for any missing file. The finish context shows the tags in the SFX menu and lists each palette role by role.
+
 Two rules:
 - **The music follows the story:** muffled at the turn, open again at the payoff.
 - **The mix is checked:** cues sit 12–20 dB under speech; the `cut_pop` and loudness gates run as today.
