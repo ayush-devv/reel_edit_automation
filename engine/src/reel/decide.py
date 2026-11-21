@@ -169,6 +169,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "`rgb_split` (≤ 0.7 s — glitchy/tech energy), `exposure_pulse` (bright hit peaking on the first word — a beat or reveal), "
              "`light_leak` (warm wash, ≤ 3.5 s — nostalgic, dreamy, a soft reveal). Accents only: 0–3 per reel is typical, ≤ 6.",
              "- Pauses inside lines were already tightened in the story pass (jump cuts); a punch-in on the shot after a jump cut hides the jump.",
+             "- J/L cuts (`jl_cuts`, default none): split the sound from the picture at a cut between two lines by 4–10 frames — `J` (`item` = the line after the cut) "
+             "starts its sound before its picture, `L` lets the previous line's sound run on under it. Only for podcast host ↔ guest exchanges and reactions where "
+             "the picture changes speaker or angle, never inside a line (not at a jump cut); the engine rejects one where the extra sound isn't quiet.",
              "- Motion graphics (`graphics`, on a word window; text is read in a glance — keep it short):",
              "  - `emoji_pop` (one emoji; upper_left | upper_right | beside_face) — a reaction on a punchline, 0–3 per reel;",
              "  - `keyword_card` (1–4 words; style pill | under | marker | box | plain; upper | center) — the one idea of a beat, not a caption copy;",
@@ -354,8 +357,21 @@ def _check_finish(inp: Inputs, story: StoryPlan):
             if t.type.value not in RENDERABLE_TRANSITIONS:
                 issues.append(Issue("not_renderable", f"transitions[{n}].type", f"'{t.type.value}' transitions are not available in this build.",
                                     "Remove it; use a hard cut (empty transitions)."))
+        if fin.jl_cuts and not errors(issues):
+            issues += jl_issues(inp, story, fin)
         return issues
     return check
+
+
+def jl_issues(inp: Inputs, story: StoryPlan, fin: FinishPlan) -> list[Issue]:
+    """J/L checks on the compiled cut points with the clip's sound levels and speakers (validate.validate_jl)."""
+    from reel import boundaries
+    from reel.validate import validate_jl
+
+    sp = inp.ws.path("perception", "speakers.json")
+    speakers = json.loads(sp.read_text()) if sp.exists() else None
+    return validate_jl(fin, story, inp.words, inp.clips, inp.fps, inp.idx, levels=boundaries.load_all(inp.ws.root, inp.clips) or None,
+                       edges=inp.edges, vad=inp.vad, scene_cuts=inp.scenes, speakers=speakers)
 
 
 def cut_signature(story: StoryPlan) -> tuple:

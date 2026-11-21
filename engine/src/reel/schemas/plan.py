@@ -212,6 +212,22 @@ class Graphic(_Strict):
     asset: str = ""  # lottie: the animation id from the Lottie library; else ""
 
 
+class JLKind(str, Enum):
+    J = "J"  # the next line's sound starts `frames` before its picture (under the previous picture)
+    L = "L"  # the previous line's sound runs on `frames` under the next line's picture
+
+
+class JLCut(_Strict):
+    """A split edit at the boundary between two lines (priorities-design §5). Each line's sound stays in sync with
+    its own picture; only where the sound changes moves. Validated: never inside a line, only where the picture
+    changes clip or framing, and only where the extra sound is quiet (reel.boundaries)."""
+
+    item: str  # the story item AFTER the cut (never the first item)
+    kind: JLKind
+    frames: int  # 4–10 (validated)
+    reason: str
+
+
 class FinishPlan(_Strict):
     hook_title: HookTitle
     grade: GradePlan
@@ -227,6 +243,7 @@ class FinishPlan(_Strict):
     graphics: list[Graphic] = []  # motion graphics in the overlay (validated per kind)
     holds: list[Hold] = []  # freeze frames at the end of an item (a beat to land a punchline, or the final frame)
     beat_pulse: float = 0.0  # 0 = off; 0.02–0.06 = a short zoom pulse on every downbeat of the music bed
+    jl_cuts: list[JLCut] = []  # J/L split edits at line boundaries; empty = every cut is a straight cut (the default)
 
 
 # ------------------------------------------------------------------ revisions

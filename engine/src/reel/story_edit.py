@@ -77,7 +77,14 @@ def reorder(story: StoryPlan, fin: FinishPlan, order: list[str]) -> tuple[StoryP
     if len(transitions) != len(fin.transitions):
         counts["transitions"] = len(fin.transitions) - len(transitions)
     emphasis = [w for w in fin.captions.emphasis_words if w in kept_words]
+    # a J/L belongs to one cut: it stays only while the same two lines still meet there
+    before = {b.id: a.id for a, b in zip(story.items, story.items[1:])}
+    after = {b.id: a.id for a, b in zip(items, items[1:])}
+    jl = [c for c in fin.jl_cuts if c.item in after and before.get(c.item) == after[c.item]]
+    if len(jl) != len(fin.jl_cuts):
+        counts["jl_cuts"] = len(fin.jl_cuts) - len(jl)
     new_fin = fin.model_copy(update={
+        "jl_cuts": jl,
         "punch_ins": keep_bound("punch_ins", fin.punch_ins), "speeds": keep_bound("speeds", fin.speeds),
         "holds": keep_bound("holds", fin.holds), "sfx": keep_bound("sfx", fin.sfx), "broll": keep_bound("broll", fin.broll),
         "effects": keep_bound("effects", fin.effects), "graphics": graphics, "transitions": transitions,

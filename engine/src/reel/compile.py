@@ -74,7 +74,10 @@ def empty_finish(family: str = "bold_pop") -> FinishPlan:
 
 
 def _digest(model) -> str:
-    return hashlib.sha256(json.dumps(model.model_dump(mode="json"), sort_keys=True).encode()).hexdigest()[:16]
+    d = model.model_dump(mode="json")
+    if d.get("jl_cuts") == []:  # a plan without split edits digests as it did before the field existed
+        d.pop("jl_cuts")
+    return hashlib.sha256(json.dumps(d, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def pause_groups(item_words: list[Word], max_pause_us: int, edges: dict[int, tuple[int, int]] | None = None) -> list[list[Word]]:
@@ -219,6 +222,178 @@ def snap_cut_edges(spans: list[tuple], words: WordTable, clips: dict[str, ClipIn
             out_f = tb.us_to_frame(t2, fps)
         spans[j] = (it, n, in_f, out_f, w0, w1)
     return spans
+
+
+# ------------------------------------------------------------------ J and L cuts (priorities-design §5)
+
+JL_MIN_F, JL_MAX_F = 4, 10
+JL_SPEAKER_US = 1_000_000  # who is talking at a line's edge: the speakers.json track covering most of this much of it
+JL_STRUCTURE = {"jl_unknown_item", "jl_first_item", "jl_duplicate", "jl_frames", "jl_not_plain"}  # validate_finish says these
+
+
+@dataclass(frozen=True)
+class JLProblem:
+    n: int  # index in finish.jl_cuts
+    code: str
+    message: str
+    fix: str
+
+
+def _dominant_track(segments: list[dict] | None, a_us: int, b_us: int):
+    cover: dict = {}
+    for g in segments or []:
+        o = min(b_us, int(g["end_us"])) - max(a_us, int(g["start_us"]))
+        if o > 0 and g.get("track") is not None:
+            cover[g["track"]] = cover.get(g["track"], 0) + o
+    return max(cover, key=cover.get) if cover else None
+
+
+def picture_changes(a: VideoClip, b: VideoClip, scene_cuts: dict | None = None, speakers: dict | None = None) -> bool:
+    """The picture changes at the cut from shot a to shot b: another clip, another camera angle (a source scene cut
+    between the two points), or — in a wide two-shot that crops to whoever talks — another speaker (speakers.json)."""
+    if a.asset != b.asset:
+        return True
+    lo, hi = sorted((a.src_out_us, b.src_in_us))
+    if any(lo <= c <= hi for c in (scene_cuts or {}).get(a.asset, [])):
+        return True
+    segs = ((speakers or {}).get(a.asset) or {}).get("segments")
+    ta = _dominant_track(segs, a.src_out_us - JL_SPEAKER_US, a.src_out_us)
+    tb_ = _dominant_track(segs, b.src_in_us, b.src_in_us + JL_SPEAKER_US)
+    return ta is not None and tb_ is not None and ta != tb_
+
+
+def jl_plan(video: list[VideoClip], story: StoryPlan, jl_cuts: list, words: WordTable, clips: dict[str, ClipInfo], fps: Fraction,
+            levels: dict[str, Levels] | None, *, edges: dict[int, tuple[int, int]] | None = None, scene_cuts: dict | None = None,
+            speakers: dict | None = None, plain: set[str] | None = None, picture: bool = True) -> tuple[dict[int, tuple[str, int]], list[JLProblem]]:
+    """Which J/L cuts can be made — {index in jl_cuts: (kind, frames)} — and why the others can't, each with a fix.
+
+    A J moves the start of the next line's sound `frames` earlier (its source starts that much earlier too: the sound
+    stays in sync with its own picture, only the point where the sound changes moves); an L moves the end of the
+    previous line's sound that much later. The extra sound is the source just outside the line, so it is allowed only
+    where that is quiet: inside the source, not into another kept shot of the same clip (it would play twice), not
+    into a word that was cut away, no speech-level frame in it (reel.boundaries), and both points where the sound now
+    changes — the new edge and the other line's edge — pass `boundaries.clean_cut`. Never inside a line: only between
+    two lines that are cut (not a continuous take), both at normal speed with no freeze, and (`picture`, validator
+    only — compile has no speaker data) only where the picture changes clip or framing.
+
+    Compile makes only the cuts this accepts; the validator turns the problems into issues — one rule, no drift."""
+    base = sorted((c for c in video if c.id.startswith("v_")), key=lambda c: c.at_f)
+    shots: dict[str, list[VideoClip]] = {}
+    for c in base:
+        shots.setdefault(c.src.item, []).append(c)
+    order = [it.id for it in story.items]
+    items = {it.id: it for it in story.items}
+    edges = edges or {}
+    fr = lambda f: tb.frame_to_us(f, fps)  # noqa: E731
+    ok: dict[int, tuple[str, int]] = {}
+    problems: list[JLProblem] = []
+    seen: set[str] = set()
+
+    def core(w: Word) -> tuple[int, int]:
+        hs, he = edges.get(w.i, (w.start_us, w.end_us))
+        return max(w.start_us, hs), min(w.end_us, he)
+
+    def sound(kind: str, n_f: int, a: VideoClip, b: VideoClip) -> tuple[str, str] | None:
+        """(code, what is wrong) for a J/L of n_f frames between shots a and b, or None when it can be made."""
+        if kind == "J":
+            ext, own, other, other_t = b, items[b.src.item], a, a.src_out_us
+            in_f = tb.us_to_frame(b.src_in_us, fps)
+            x0_f, x1_f, edge_f, room = in_f - n_f, in_f, in_f - n_f, a.dur_f
+            if x0_f < 0:
+                return "jl_no_source", f"the clip has only {in_f} frame(s) before line {b.src.item}"
+        else:
+            ext, own, other, other_t = a, items[a.src.item], b, b.src_in_us
+            out_f = tb.us_to_frame(a.src_out_us, fps)
+            x0_f, x1_f, edge_f, room = out_f, out_f + n_f, out_f + n_f, b.dur_f
+            clip = clips.get(a.asset)
+            last_f = tb.us_to_frame(clip.duration_us, fps, mode="floor") if clip else out_f
+            if x1_f > last_f:
+                return "jl_no_source", f"the clip has only {last_f - out_f} frame(s) after line {a.src.item}"
+        if n_f > room:
+            return "jl_too_long", f"the {'previous' if kind == 'J' else 'next'} picture is on screen for only {room} frame(s) there"
+        x0, x1 = fr(x0_f), fr(x1_f)
+        for c in base:
+            if c is not ext and c.asset == ext.asset and c.src_in_us < x1 and x0 < c.src_out_us:
+                return "jl_replays_line", f"the extra sound is part of line {c.src.item}, which the reel already plays"
+        for w in words.clip_words(ext.asset):
+            s, e = core(w)
+            if s < e and s < x1 and x0 < e and not (own.word_start <= w.i <= own.word_end):
+                return "jl_cut_word", f"the extra sound reaches into the word \"{w.text}\" (#{w.i}), which the story cut"
+        lv, lo = (levels or {}).get(ext.asset), (levels or {}).get(other.asset)
+        if lv is None or lo is None:
+            return "jl_unverified", "there is no sound-level envelope for this clip, so the extra sound can't be checked"
+        seg = lv.frames(x0, x1)
+        if len(seg) and float(seg.max()) >= lv.loud_min_db:
+            return "jl_speech", f"the extra sound holds speech-level sound ({float(seg.max()):.0f} dBFS; speech here is {lv.speech_db:.0f})"
+        for lvl, t, what in ((lv, fr(edge_f), "the new sound edge"), (lo, other_t, f"line {other.src.item}'s edge")):
+            if not boundaries.clean_cut(lvl, t):
+                r = boundaries.cut_report(lvl, t)
+                return "jl_loud_edge", f"{what} is not quiet ({r['level_db']} dBFS, {r['rel_db']:+} dB vs speech)"
+        return None
+
+    for n, cut in enumerate(jl_cuts):
+        kind, n_f = cut.kind.value, cut.frames
+        if cut.item not in items or cut.item not in shots:
+            problems.append(JLProblem(n, "jl_unknown_item", f"'{cut.item}' is not a line of the story.", f"Use the id of the line after the cut, one of {order[1:]}."))
+            continue
+        k = order.index(cut.item)
+        if k == 0:
+            problems.append(JLProblem(n, "jl_first_item", f"{cut.item} is the first line: there is no cut before it.", "Name the line AFTER the cut."))
+            continue
+        if cut.item in seen:
+            problems.append(JLProblem(n, "jl_duplicate", f"The cut before {cut.item} already has a J/L.", "Keep one J/L per cut."))
+            continue
+        seen.add(cut.item)
+        if not JL_MIN_F <= n_f <= JL_MAX_F:
+            problems.append(JLProblem(n, "jl_frames", f"{n_f} frames is outside {JL_MIN_F}–{JL_MAX_F}.", f"Set frames between {JL_MIN_F} and {JL_MAX_F}."))
+            continue
+        prev = order[k - 1]
+        if plain is not None and not {prev, cut.item} <= plain:
+            problems.append(JLProblem(n, "jl_not_plain", f"{prev} or {cut.item} has a speed change or a freeze.", "J/L cuts only join lines at normal speed with no hold; remove it."))
+            continue
+        a, b = shots[prev][-1], shots[cut.item][0]
+        if a.asset == b.asset and a.src_out_us == b.src_in_us:
+            problems.append(JLProblem(n, "jl_inside_line", f"{prev} and {cut.item} play as one continuous take: there is no cut to split.",
+                                      "Remove it: a J/L needs a real cut between two lines."))
+            continue
+        if picture and not picture_changes(a, b, scene_cuts, speakers):
+            problems.append(JLProblem(n, "jl_same_picture", f"The picture stays on the same framing from {prev} to {cut.item}.",
+                                      "Use J/L only where the picture changes speaker, camera or clip (host ↔ guest, a reaction); remove it here."))
+            continue
+        why = sound(kind, n_f, a, b)
+        if why is None:
+            ok[n] = (kind, n_f)
+            continue
+        fewer = next((f for f in range(n_f - 1, JL_MIN_F - 1, -1) if sound(kind, f, a, b) is None), None)
+        other_kind = "L" if kind == "J" else "J"
+        swap = next((f for f in range(n_f, JL_MIN_F - 1, -1) if sound(other_kind, f, a, b) is None), None)
+        fix = ([f"Use frames={fewer}"] if fewer else []) + ([f"use kind={other_kind} with frames={swap}"] if swap else [])
+        problems.append(JLProblem(n, why[0], f"A {kind} of {n_f} frames before {cut.item}: {why[1]}.",
+                                  (" or ".join(fix) + "; or remove it.") if fix else "Remove it: this cut can only be straight."))
+    return ok, problems
+
+
+def apply_jl(audio: list[AudioClip], video: list[VideoClip], story: StoryPlan, jl_cuts: list, accepted: dict[int, tuple[str, int]],
+             fps: Fraction) -> list[AudioClip]:
+    """The accepted J/L cuts on the voice clips: J starts the next line's first voice clip earlier (source and output
+    alike), L ends the previous line's last voice clip later. The picture is untouched."""
+    order = [it.id for it in story.items]
+    shots: dict[str, list[VideoClip]] = {}
+    for c in sorted((c for c in video if c.id.startswith("v_")), key=lambda c: c.at_f):
+        shots.setdefault(c.src.item, []).append(c)
+    pos = {a.id: k for k, a in enumerate(audio)}
+    out = list(audio)
+    for n, (kind, n_f) in sorted(accepted.items()):
+        item = jl_cuts[n].item
+        if kind == "J":
+            k = pos[f"a_{shots[item][0].id[2:]}"]
+            a = out[k]
+            out[k] = a.model_copy(update={"at_f": a.at_f - n_f, "dur_f": a.dur_f + n_f,
+                                          "src_in_us": tb.frame_to_us(tb.us_to_frame(a.src_in_us, fps) - n_f, fps)})
+        else:
+            k = pos[f"a_{shots[order[order.index(item) - 1]][-1].id[2:]}"]
+            out[k] = out[k].model_copy(update={"dur_f": out[k].dur_f + n_f})
+    return out
 
 
 def _source_range(item_words: list[Word], clip_words: list[Word], clip: ClipInfo,
@@ -591,6 +766,13 @@ def compile_timeline(
         item_seg.setdefault(it.id, []).append((seg.out_start, seg.out_frames, in_f, w0, w1))
         vclips.setdefault(it.id, []).append(v)
     total = segments[-1].out_end if segments else 0
+    if finish.jl_cuts and levels:
+        # J/L: only the voice clips move, each still in sync with its own picture, so every kept word is heard on the
+        # frame it was heard before — captions, punch-ins, SFX on words and ducking (all mapped from words through the
+        # picture) are unaffected. The picture rule is the validator's (it needs speakers.json); the sound rules apply here.
+        accepted, _problems = jl_plan(video, story, finish.jl_cuts, words, clips, fps, levels, edges=edges, scene_cuts=scene_cuts,
+                                      plain=plain, picture=False)
+        audio = apply_jl(audio, video, story, finish.jl_cuts, accepted, fps)
 
     def shot_of(item_id: str, wi: int) -> int:
         shots = item_seg[item_id]

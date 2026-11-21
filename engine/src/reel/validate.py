@@ -313,6 +313,7 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
         if h.item in held:
             issues.append(Issue("duplicate_hold", path, f"Item {h.item} already has a hold.", "Keep one hold per item."))
         held.add(h.item)
+    issues += _jl_structure(fin, items, order)
     _range_check(issues, "beat_pulse", fin.beat_pulse, 0.0, 0.08, "Beat pulse")
     if fin.beat_pulse > 0 and fin.music.track == "none":
         issues.append(Issue("pulse_without_music", "beat_pulse", "Beat pulses need a music bed.", "Set beat_pulse to 0 or pick a track."))
@@ -365,6 +366,58 @@ def validate_finish(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
             if k not in knowledge_ids:
                 issues.append(Issue("unknown_knowledge", "knowledge_used", f"'{k}' is not a knowledge node id.", "Cite ids from the provided playbook.", "warning"))
     return issues
+
+
+def _jl_structure(fin: FinishPlan, items: dict, order: list[str]) -> list[Issue]:
+    """J/L cuts (priorities-design §5), the checks a plan alone can answer: at a line boundary, 4–10 frames, one per
+    cut, between lines at normal speed with no hold. The sound and picture checks need the compiled cut points and the
+    sound levels: `validate_jl`."""
+    from reel.compile import JL_MAX_F, JL_MIN_F
+
+    issues: list[Issue] = []
+    altered = {s.item for s in fin.speeds} | {h.item for h in fin.holds}
+    seen: set[str] = set()
+    for n, c in enumerate(fin.jl_cuts):
+        path = f"jl_cuts[{n}]"
+        _range_check(issues, f"{path}.frames", c.frames, JL_MIN_F, JL_MAX_F, "J/L length")
+        if c.item not in items:
+            line = c.item.rsplit(".", 1)[0]
+            if line in items:  # a shot id ("k03.2"): a pause-tightening jump cut inside line k03
+                issues.append(Issue("jl_inside_line", f"{path}.item", f"'{c.item}' is a jump cut inside line {line}; J/L cuts go only between lines.",
+                                    f"Name the line after a cut between two lines (one of {order[1:]}), or remove it."))
+            else:
+                issues.append(Issue("unknown_item", f"{path}.item", f"Story item '{c.item}' does not exist.", f"Use one of {order[1:]}."))
+            continue
+        if c.item == order[0]:
+            issues.append(Issue("jl_first_item", f"{path}.item", f"{c.item} is the first line: there is no cut before it.",
+                                "`item` is the line AFTER the cut; name a later line or remove it."))
+            continue
+        if c.item in seen:
+            issues.append(Issue("jl_duplicate", f"{path}.item", f"The cut before {c.item} already has a J/L.", "Keep one J/L per cut."))
+        seen.add(c.item)
+        prev = order[order.index(c.item) - 1]
+        if {prev, c.item} & altered:
+            issues.append(Issue("jl_not_plain", path, f"{prev} or {c.item} has a speed change or a hold.",
+                                "J/L cuts only join lines at normal speed with no freeze; remove it or the speed/hold."))
+    return issues
+
+
+def validate_jl(fin: FinishPlan, story: StoryPlan, words: WordTable, clips: dict, fps, idx: Indexes, *, levels: dict | None,
+                edges: dict | None = None, vad: dict | None = None, scene_cuts: dict | None = None, speakers: dict | None = None) -> list[Issue]:
+    """The J/L checks that need the compiled cut points (compile.jl_plan, the same rule compile cuts by): never inside a
+    continuous take, only where the picture changes, and only where the extra sound is quiet. Run it on a plan that
+    passes `validate_finish` (it compiles the plan)."""
+    from reel.compile import JL_STRUCTURE, CompileError, compile_timeline, jl_plan
+
+    if not fin.jl_cuts:
+        return []
+    try:
+        tl = compile_timeline(story, fin.model_copy(update={"jl_cuts": []}), words, clips, fps, idx, edges=edges, vad=vad,
+                              scene_cuts=scene_cuts, levels=levels or None)
+    except (CompileError, KeyError):
+        return []  # the plan has other errors; validate_finish names them
+    _ok, problems = jl_plan(tl.video, story, fin.jl_cuts, words, clips, fps, levels, edges=edges, scene_cuts=scene_cuts, speakers=speakers)
+    return [Issue(p.code, f"jl_cuts[{p.n}]", p.message, p.fix) for p in problems if p.code not in JL_STRUCTURE]
 
 
 # ------------------------------------------------------------------ patches
