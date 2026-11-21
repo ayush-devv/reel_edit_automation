@@ -66,6 +66,137 @@ def face_zone(width: int, height: int, safe: dict | None = None) -> tuple[float,
     return x0, y0, x1, band_rect("center", width, height, safe)[3]
 
 
+# ---- keep-out (P0 trial: a ring sat on the chin, the tracker across the scalp, the hook stack squeezed into a strip)
+# The speaker's head, not just the detected face: hair and scalp above it, chin and beard below, ears either side, plus a
+# margin. Every motion box keeps clear of it; the kit draws inside the boxes.
+HEAD_UP, HEAD_DOWN, HEAD_SIDE = 0.65, 0.40, 0.25  # × the face box's height / height / width
+HEAD_MARGIN_PX = 24
+# the least height a kind needs to read (output px); a free strip of the band smaller than this moves the element
+# (the lower band is 214 px tall on 1080×1920: everything fits there)
+MIN_H_PX = {"kinetic_stack": 150, "number_tiles": 110, "icon_pop": 150, "mark": 120, "orbit_ring": 200, "path_trail": 170, "burst": 200,
+            "tracker": 130}
+HERO_MIN_H_PX = 200  # a hook/payoff stack needs room for the reel's biggest type
+# where an element goes when its band is on the head: the band under the caption line (a stack hides the caption there)
+MOVE_TO = {"center": "lower", "upper": "lower", "behind_head": "lower"}
+MIN_STRIP_PX = 60  # a free strip smaller than this is no place to draw
+TRACKER_H_PX = 96  # a tracker moved to the bottom of the lower band: the bar alone (the kit drops its label under 120 px)
+
+
+def head_box(face: dict, width: int, height: int) -> tuple[float, float, float, float]:
+    """A face box (normalised) → the head's keep-out rect in output px."""
+    x, y, w, h = face["x"] * width, face["y"] * height, face["w"] * width, face["h"] * height
+    m = HEAD_MARGIN_PX
+    return (x - HEAD_SIDE * w - m, y - HEAD_UP * h - m, x + w * (1 + HEAD_SIDE) + m, y + h * (1 + HEAD_DOWN) + m)
+
+
+def heads_in(spans: list[dict], a: int, b: int, width: int, height: int) -> list[tuple[float, float, float, float]]:
+    """Every head on screen during [a, b) (face spans in output coordinates, one per shot)."""
+    out = []
+    for sp in spans:
+        if sp["start_f"] < b and a < sp["end_f"]:
+            out += [head_box(f, width, height) for f in (sp.get("boxes") or ([sp["box"]] if sp.get("box") else []))]
+    return out
+
+
+def free_strip(rect: tuple[float, float, float, float], heads: list) -> tuple[float, float, float, float]:
+    """The tallest full-width strip of rect clear of every head (rect itself when no head reaches into it)."""
+    x0, y0, x1, y1 = rect
+    blocked = sorted((max(y0, hy0), min(y1, hy1)) for hx0, hy0, hx1, hy1 in heads if hx1 > x0 and hx0 < x1 and hy1 > y0 and hy0 < y1)
+    best, top = (y0, y0), y0
+    for a, b in blocked:
+        if a - top > best[1] - best[0]:
+            best = (top, a)
+        top = max(top, b)
+    if y1 - top > best[1] - best[0]:
+        best = (top, y1)
+    return x0, best[0], x1, best[1]
+
+
+def keep_out(events: list, spans: list[dict], width: int, height: int, safe: dict | None = None) -> tuple[list, list[str]]:
+    """Motion boxes kept off the speaker's head. A box whose band reaches the head shrinks to the band's free strip when
+    that strip is tall enough for its kind; else the element moves to MOVE_TO[band] if that band is clear of the head and
+    of every other element at the time, else it keeps the tallest free strip (smaller type, never on the face). A
+    number_tiles tracker on the scalp moves to the bottom of the lower band, its tiles just above it. orbit_ring style
+    "face" circles the face on purpose and is left alone. Returns (events, notes on what moved or could not)."""
+    rect = lambda b: (b.x * width, b.y * height, (b.x + b.w) * width, (b.y + b.h) * height)  # noqa: E731
+    tall = lambda r: r[3] - r[1]  # noqa: E731
+    plans: dict[str, dict] = {}
+    for ev in events:  # pass 1: what each element needs
+        if not ev.boxes or (ev.kind == "orbit_ring" and ev.style == "face"):
+            continue
+        main = ev.boxes[0]
+        heads = heads_in(spans, main.start_f, main.end_f, width, height)
+        strip = free_strip(rect(main), heads)
+        pl = {"heads": heads, "main": strip, "band": ev.band, "move": tall(strip) < (HERO_MIN_H_PX if ev.hero else MIN_H_PX.get(ev.kind, 150)),
+              "tracker": None}
+        if ev.kind == "number_tiles" and len(ev.boxes) > 1:
+            t = ev.boxes[1]
+            ts = free_strip(rect(t), heads_in(spans, t.start_f, t.end_f, width, height))
+            if ts != rect(t) and tall(ts) < MIN_H_PX["tracker"]:  # on the scalp: the bottom of the lower band
+                lo = band_rect("lower", width, height, safe)
+                ts = (lo[0], lo[3] - TRACKER_H_PX, lo[2], lo[3])
+            pl["tracker"] = ts
+        plans[ev.id] = pl
+    taken: list[tuple[int, int, tuple]] = []  # (start_f, end_f, rect) of every box already placed
+
+    def clash(a: int, b: int, r: tuple) -> bool:
+        return any(a < tb and ta < b and r[1] < tr[3] and tr[1] < r[3] for ta, tb, tr in taken)
+
+    def windows(ev) -> list[tuple[int, int]]:  # when the main box is really painted: a tile from its pop to its dock
+        if ev.kind == "number_tiles" and ev.reveal_f and len(ev.dock_f) == len(ev.reveal_f):
+            fly = (ev.boxes[2].end_f - ev.boxes[2].start_f) if len(ev.boxes) > 2 else 12
+            return [(r, d + fly) for r, d in zip(ev.reveal_f, ev.dock_f)]
+        return [(ev.boxes[0].start_f, ev.boxes[0].end_f)]
+
+    for ev in events:  # what stays (or only shrinks) is placed first
+        pl = plans.get(ev.id)
+        if pl and not pl["move"]:
+            taken += [(a, b, pl["main"]) for a, b in windows(ev)]
+        if pl and pl["tracker"] is not None:
+            taken.append((ev.boxes[1].start_f, ev.boxes[1].end_f, pl["tracker"]))
+    notes: list[str] = []
+    for ev in sorted(events, key=lambda e: e.start_f):  # then the movers, in time order
+        pl = plans.get(ev.id)
+        if not pl or not pl["move"]:
+            continue
+        to = MOVE_TO.get(ev.band)
+        main = ev.boxes[0]
+        if to:
+            r = free_strip(band_rect(to, width, height, safe), pl["heads"])
+            if pl["tracker"] is not None and r[3] > pl["tracker"][1] and r[1] < pl["tracker"][3]:
+                r = (r[0], r[1], r[2], pl["tracker"][1])
+            if tall(r) >= min(MIN_H_PX.get(ev.kind, 150), tall(pl["main"]) + 1) and not any(clash(a, b, r) for a, b in windows(ev)):
+                notes.append(f"{ev.id}: {ev.band} band on the speaker's head → {to}")
+                pl["main"], pl["band"] = r, to
+                taken += [(a, b, r) for a, b in windows(ev)]
+                continue
+        if tall(pl["main"]) < MIN_STRIP_PX:  # no room at all: the band as compiled (the Reviewer sees it), never a 0 px box
+            pl["main"] = rect(main)
+            notes.append(f"{ev.id}: {ev.band} band covered by the speaker's head and no free band: left in place")
+        else:
+            notes.append(f"{ev.id}: {ev.band} band crowded by the speaker's head: kept in the free strip")
+        taken += [(a, b, pl["main"]) for a, b in windows(ev)]
+    out = []
+    for ev in events:
+        pl = plans.get(ev.id)
+        if pl is None or (pl["main"] == rect(ev.boxes[0]) and (pl["tracker"] is None or pl["tracker"] == rect(ev.boxes[1]))):
+            out.append(ev)
+            continue
+        m, t = pl["main"], pl["tracker"]
+        if t is not None and t != rect(ev.boxes[1]):
+            notes.append(f"{ev.id}: tracker on the speaker's head → bottom of the lower band")
+            if m[3] > t[1] and m[1] < t[3]:
+                m = (m[0], m[1], m[2], t[1])
+        nb = [ev.boxes[0].model_copy(update=norm_box(m, width, height))]
+        if t is not None:
+            flight = (min(m[0], t[0]), min(m[1], t[1]), max(m[2], t[2]), max(m[3], t[3]))
+            nb += [ev.boxes[1].model_copy(update=norm_box(t, width, height))] + [b.model_copy(update=norm_box(flight, width, height)) for b in ev.boxes[2:]]
+        else:
+            nb += [b.model_copy(update=norm_box(m, width, height)) for b in ev.boxes[1:]]
+        out.append(ev.model_copy(update={"boxes": nb, "band": pl["band"]}))
+    return out, notes
+
+
 def norm_box(rect: tuple[float, float, float, float], width: int, height: int) -> dict:
     x0, y0, x1, y1 = rect
     return {"x": round(x0 / width, 4), "y": round(y0 / height, 4), "w": round((x1 - x0) / width, 4), "h": round((y1 - y0) / height, 4)}

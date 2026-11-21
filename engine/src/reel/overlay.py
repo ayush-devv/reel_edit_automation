@@ -133,9 +133,10 @@ def title_layout(title: dict, spans: list[dict], width: int, height: int, safe: 
     return {"top": default, "size": TITLE_SIZES[-1], "face_overlap": bool(eyes)}
 
 
-def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
-                speakers: dict | None = None) -> dict:
-    """Overlay props. Face spans are per shot (camera cuts and speaker switches inside a clip get their own framing)."""
+def face_spans(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
+               speakers: dict | None = None) -> tuple[list[dict], list[tuple]]:
+    """(face spans in OUTPUT coordinates, one per shot: {start_f, end_f, box | boxes, text, …}, shot spans for mapping
+    source points). Camera cuts and speaker switches inside a clip get their own span."""
     fps = tb.parse_rate(tl.fps)
     spans, sizes = [], {}
     shot_spans = []  # (start_f, end_f, shot, src_w, src_h) for mapping source points to the output frame
@@ -171,6 +172,14 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             if end > start:
                 spans.append({"start_f": start, "end_f": end, "box": box, "text": zones})
                 shot_spans.append((start, end, shot, sw_, sh_))
+    return spans, shot_spans
+
+
+def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None = None, scenes: dict | None = None,
+                speakers: dict | None = None) -> dict:
+    """Overlay props. Face spans are per shot (camera cuts and speaker switches inside a clip get their own framing)."""
+    fps = tb.parse_rate(tl.fps)
+    spans, shot_spans = face_spans(tl, root, faces, ocr, scenes, speakers)
     d = tl.model_dump(mode="json")
     from reel import emoji
 

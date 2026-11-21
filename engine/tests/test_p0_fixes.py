@@ -102,3 +102,101 @@ def test_capped_encode_of_noise_stays_under_the_cap(tmp_path):
                                       capture_output=True, text=True, check=True).stdout)["format"]
     # the VBV model: at most maxrate × duration + one full buffer (+ 256k audio, container); CRF 18 alone asks far more
     assert int(probe["bit_rate"]) < 20e6 + 40e6 / float(probe["duration"]) + 1e6
+
+
+# ------------------------------------------------------------------ keep-out, hero stacks, cutaways
+
+
+def _ktl(motion):
+    from test_motion import _tl
+
+    return _tl(motion)
+
+
+CLOSE_UP = {"x": 0.42, "y": 0.18, "w": 0.16, "h": 0.28}  # a podcast close-up: the chin reaches the centre band
+
+
+def _span(tl, face=CLOSE_UP):
+    return [{"start_f": 0, "end_f": tl.duration_f, "box": face, "text": []}]
+
+
+def _px(b, h=1920):
+    return round(b.y * h), round((b.y + b.h) * h)
+
+
+def test_head_box_covers_scalp_and_chin():
+    x0, y0, x1, y1 = mo.head_box(CLOSE_UP, 1080, 1920)
+    fy0, fy1 = CLOSE_UP["y"] * 1920, (CLOSE_UP["y"] + CLOSE_UP["h"]) * 1920
+    assert y0 < fy0 - 0.6 * CLOSE_UP["h"] * 1920 and y1 > fy1 + 0.35 * CLOSE_UP["h"] * 1920  # hair above, beard below
+    assert x0 < CLOSE_UP["x"] * 1080 and x1 > (CLOSE_UP["x"] + CLOSE_UP["w"]) * 1080
+
+
+def test_a_stack_on_the_chin_moves_under_the_caption_line_and_the_tracker_leaves_the_scalp():
+    from test_motion import STACK, TILES
+
+    tl = _ktl([STACK, TILES])
+    events, notes = mo.keep_out(tl.motion, _span(tl), tl.width, tl.height)
+    stack, tiles = events
+    heads = [mo.head_box(CLOSE_UP, 1080, 1920)]
+    lower = mo.band_rect("lower", 1080, 1920)
+    for ev in events:
+        for b in ev.boxes[:2]:
+            r = (b.x * 1080, b.y * 1920, (b.x + b.w) * 1080, (b.y + b.h) * 1920)
+            assert mo.free_strip(r, heads) == r, (ev.id, r)  # nothing on the head
+    assert stack.band == "lower" and _px(stack.boxes[0]) == (round(lower[1]), round(lower[3]))
+    tile_band, tracker = _px(tiles.boxes[0]), _px(tiles.boxes[1])
+    assert tracker == (round(lower[3] - mo.TRACKER_H_PX), round(lower[3])) and tile_band[1] <= tracker[0]
+    assert any("tracker" in n for n in notes) and any(n.startswith("m1") for n in notes)
+
+
+def test_keep_out_leaves_clear_bands_alone_and_never_stacks_two_elements():
+    from test_motion import STACK, TILES
+
+    tl = _ktl([STACK, TILES])
+    wide = {"x": 0.45, "y": 0.16, "w": 0.08, "h": 0.1}  # a small face high in the frame: no band reaches it but the upper
+    events, _notes = mo.keep_out(tl.motion, _span(tl, wide), tl.width, tl.height)
+    assert events[0] == tl.motion[0]  # the centre band is clear: untouched
+    assert mo.keep_out(tl.motion, [], tl.width, tl.height) == (tl.motion, [])  # no faces: as compiled
+    # a stack moved into the lower band never lands on a tile popping there at the same time
+    clash = STACK.model_copy(update={"item": "k01", "from_word": 11, "to_word": 12})
+    tl = _ktl([clash, TILES.model_copy(update={"band": TILES.band})])
+    events, notes = mo.keep_out(tl.motion, _span(tl), tl.width, tl.height)
+    st = events[0]
+    tile_pop = (events[1].reveal_f[0], events[1].dock_f[0])
+    if st.band == "lower":
+        assert not (st.boxes[0].start_f < tile_pop[1] and tile_pop[0] < st.boxes[0].end_f)
+    else:
+        assert st.boxes[0].h > 0 and any("no free band" in n or "free strip" in n for n in notes)
+    # orbit_ring style face circles the face on purpose
+    from test_motion import ORBIT
+
+    ring = ORBIT.model_copy(update={"style": "face", "text": ""})
+    tl = _ktl([ring])
+    assert mo.keep_out(tl.motion, _span(tl), tl.width, tl.height)[0] == tl.motion
+
+
+def test_hook_and_payoff_stacks_are_heroes():
+    from test_motion import STACK
+
+    tl = _ktl([STACK, STACK.model_copy(update={"id": "m9", "item": "k02", "from_word": 19, "to_word": 20, "text": "SALARY DAY"})])
+    hook, mid = tl.motion
+    assert hook.hero and not mid.hero  # k01 opens the reel; k02 is neither first nor last (k03 closes it)
+    last = STACK.model_copy(update={"id": "m8", "item": "k03", "from_word": 1, "to_word": 2, "text": "LAST LINE"})
+    assert _ktl([last]).motion[0].hero
+
+
+def test_a_list_point_on_a_reaction_cutaway_is_refused_with_the_next_word_named():
+    from reel.validate import validate_motion_shots
+    from test_motion import TILES
+    from test_plan_compile import WORDS, _finish, _story
+
+    by = WORDS.by_index()
+    w = TILES.reveal_words[1]  # tile 2's word, in clip c02
+    t = by[w].start_us
+    cuts = {by[w].clip: [t - 300_000, t + 700_000]}  # a 1 s shot of someone else around the word
+    (issue,) = validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, cuts)
+    assert issue.code == "motion_on_cutaway" and issue.path == "motion[0].reveal_words[1]" and issue.severity == "error"
+    nxt = next(i for i in sorted(by) if i > w and by[i].clip == by[w].clip and by[i].start_us >= t + 700_000)
+    assert f"word {nxt}" in issue.fix or "own shot" in issue.fix
+    assert validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, {by[w].clip: [t - 300_000, t + 2_700_000]}) == []  # a real shot
+    assert validate_motion_shots(_finish(motion=[TILES]), _story(), WORDS, None) == []

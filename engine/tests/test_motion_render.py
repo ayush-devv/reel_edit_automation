@@ -97,13 +97,21 @@ def test_each_part_b_kind_renders_inside_its_band(tmp_path, motion, at, faces):
 @pytest.mark.integration
 @pytest.mark.skipif(not READY, reason="needs pinned ffmpeg + renderer/node_modules")
 def test_a_stack_in_the_center_band_steps_below_the_face(tmp_path):
+    """The chin and beard reach the center band: compile's keep-out (reel.motion.keep_out) moves the stack under the
+    caption line, and the kit draws nothing on the head (face box + hair above, chin and beard below)."""
+    from reel import motion as mo
+
     tl = _tl([STACK]).model_copy(update={"captions": None})
-    (m,) = tl.motion
     face = {"x": 0.3, "y": 0.17, "w": 0.4, "h": 0.30}  # chin at 0.47 H, inside the center band (0.40–0.56 H)
-    a = _alpha_at(tmp_path, tl, m.reveal_f[-1] + 10, faces=[{"start_f": 0, "end_f": tl.duration_f, "box": face, "text": []}])
-    chin = int((face["y"] + face["h"]) * tl.height)
+    spans = [{"start_f": 0, "end_f": tl.duration_f, "box": face, "text": []}]
+    events, _notes = mo.keep_out(tl.motion, spans, tl.width, tl.height)
+    tl = tl.model_copy(update={"motion": events})
+    (m,) = tl.motion
+    assert m.band == "lower"
+    a = _alpha_at(tmp_path, tl, m.reveal_f[-1] + 10, faces=spans)
+    head_bottom = int(mo.head_box(face, tl.width, tl.height)[3])
     drawn = a > 128
-    assert drawn[chin + 16:].any() and not drawn[:chin].any()
+    assert drawn[head_bottom:].any() and not drawn[:head_bottom].any()
 
 
 @pytest.mark.integration

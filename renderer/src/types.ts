@@ -27,7 +27,7 @@ export type MotionBox = Box & { start_f: number; end_f: number };
 export type StackMark = { id: string; word: number; at_f: number; mark: string; color: string };
 export type MotionEvent = { id: string; kind: string; start_f: number; end_f: number; band: string; style: string; text: string;
   items: string[]; reveal_f: number[]; dock_f: number[]; icon: string; mark: string; color: string; accent: string; count: number;
-  boxes: MotionBox[]; marks?: StackMark[]; uri?: string; uris?: string[] };
+  boxes: MotionBox[]; marks?: StackMark[]; uri?: string; uris?: string[]; hero?: boolean };
 // Per base clip: median face + burned-in text already in the footage (both to be kept clear).
 // Split screen (layout "stack"): `boxes` = both faces (top half, bottom half), `box` = the top one, captions on `seam_y`.
 export type FaceSpan = { start_f: number; end_f: number; box: Box | null; text: Box[]; layout?: string; boxes?: Box[]; seam_y?: number };

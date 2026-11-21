@@ -809,7 +809,8 @@ def motion_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], wor
         boxes = [MotionBox(start_f=a, end_f=min(b, end), **mo.norm_box(r, width, height)) for a, b, r in boxes if a < min(b, end)]
         events.append(MotionEvent(id=m.id, kind=k, start_f=start, end_f=end, band=m.band.value, style=m.style, text=m.text.strip(),
                                   items=[s.strip() for s in m.items], reveal_f=reveal, dock_f=dock, icon=m.icon.strip(), mark=m.mark,
-                                  color=mo.color_of(m.color_role, accent, base_color), accent=accent, count=m.count, boxes=boxes))
+                                  color=mo.color_of(m.color_role, accent, base_color), accent=accent, count=m.count, boxes=boxes,
+                                  hero=k == "kinetic_stack" and bool(story.items) and (ids[0] == story.items[0].id or ids[-1] == story.items[-1].id)))
         if m.hide_caption:
             hidden.append([start, end])
     stacks = {ev.id: ev for ev in events}
