@@ -505,6 +505,14 @@ def test_motion_text_with_an_unconfirmed_name_is_refused():
     assert entry["motion"] == ["m1"]
 
 
+def test_a_keyword_swap_under_a_stack_that_hides_the_captions_is_a_warning():
+    swap = SWAP.model_copy(update={"item": "k01", "from_word": 9, "to_word": 9})  # "trick", under the stack (8–9)
+    issues = validate_finish(_finish(motion=[STACK, swap]), _story(), WORDS, IDX)
+    assert [i.severity for i in issues if i.code == "keyword_swap_hidden"] == ["warning"]
+    shown = validate_finish(_finish(motion=[STACK.model_copy(update={"hide_caption": False}), swap]), _story(), WORDS, IDX)
+    assert "keyword_swap_hidden" not in {i.code for i in shown}
+
+
 def test_kinetic_stack_without_hide_caption_is_a_warning():
     issues = validate_finish(_finish(motion=[STACK.model_copy(update={"hide_caption": False})]), _story(), WORDS, IDX)
     assert [i.severity for i in issues if i.code == "motion_caption_repeat"] == ["warning"]

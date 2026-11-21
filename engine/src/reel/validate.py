@@ -767,7 +767,7 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
     at a time, ≤ 1 orbit_ring / burst per 10 s); no two elements in one band at once (nor with a top-band graphic); none
     in the hook title's band during the opening line; only kinds the renderer draws."""
     from reel import motion as mo
-    from reel.compile import GRAPHIC_MIN_US, GRAPHIC_MIN_US_BY_KIND, TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, group_items, mark_target
+    from reel.compile import GRAPHIC_MIN_US, GRAPHIC_MIN_US_BY_KIND, TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, group_items, mark_target, span_words
 
     issues: list[Issue] = []
     items = {it.id: it for it in story.items}
@@ -974,6 +974,13 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
     if len(spans) > mo.MOTION_MAX:
         issues.append(Issue("too_much_motion", "motion", f"{len(spans)} motion elements in one reel.",
                             f"Keep at most {mo.MOTION_MAX}: leave plain beats between them.", "warning"))
+    # a keyword swap under an element that hides the captions is never seen
+    hidden = {w: n for n, m in enumerate(fin.motion) if m.hide_caption and m.kind.value in mo.HIDES_CAPTION and m.item in items
+              for w in span_words(story, m)}
+    for n, m in enumerate(fin.motion):
+        if m.kind.value in mo.CAPTION_KINDS and m.from_word in hidden:
+            issues.append(Issue("keyword_swap_hidden", f"motion[{n}]", f"Word {m.from_word} is under motion[{hidden[m.from_word]}], which hides the captions: "
+                                "the swap would never be seen.", "Swap a word on a line that is not stacked, or colour the stack's word instead.", "warning"))
     return issues
 
 

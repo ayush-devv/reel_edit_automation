@@ -197,6 +197,7 @@ def test_list_tips_style_loads_and_its_rules_and_examples_reach_the_finish_conte
     assert 4 <= len(examples) <= 6
     for ic in re.findall(r"\b(?:lucide|ph|noto):[a-z0-9-]+", " ".join(st.editor_rules)):  # every icon the examples name exists
         assert mo.icon_uri(ic), ic
+    assert mo.icon_uri("✅")  # the emoji an example bursts
     ws = _project(tmp_path)
     bp = tmp_path / "brief.json"
     bp.write_text(json.dumps({"project": "p1", "style": "list-tips"}))

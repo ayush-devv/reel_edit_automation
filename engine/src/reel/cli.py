@@ -803,7 +803,12 @@ def _cmd_compile(args: argparse.Namespace) -> int:
     if errors(issues):
         print(json.dumps({"ok": False, "issues": [i.as_dict() for i in errors(issues)]}, indent=2, ensure_ascii=False))
         return 2
-    tl = compile_timeline(story, finish, words, clips, fps, idx, edges=project.edges(ws), vad=project.vad_speech(ws), scene_cuts=project.scene_cuts(ws))
+    from reel import brief as brief_mod
+    from reel import styles
+
+    style = styles.for_brief(brief_mod.load_brief(project.brief_path(ws)))  # the motion cues' palette, as the compile stage picks it
+    tl = compile_timeline(story, finish, words, clips, fps, idx, edges=project.edges(ws), vad=project.vad_speech(ws), scene_cuts=project.scene_cuts(ws),
+                          sound_mood=style.sound_mood if style else None)
     out = ws.path("timeline", "timeline.json")
     atomic_write_json(out, tl.model_dump(mode="json"))
     print(f"timeline: {out} · {tl.duration_f} frames @ {tl.fps} · {len(tl.video)} video clips · {len(tl.captions.pages if tl.captions else [])} caption pages")
