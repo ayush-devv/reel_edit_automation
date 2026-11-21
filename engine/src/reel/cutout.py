@@ -200,6 +200,8 @@ class Background:
                 bg = bg * 0.45
         else:  # original: the frame itself (text goes between it and the person in the overlay)
             bg = rgb.astype(np.float32)
+        if ev.background in ("color", "gradient"):  # dither: a smooth dark gradient bands in 8 bits
+            bg = bg + self.rng.normal(0, 1.2, (self.h, self.w, 1)).astype(np.float32)
         if self.vig is not None and ev.background != "original":
             bg = bg * self.vig
         if self.grain > 0 and ev.background != "original":
