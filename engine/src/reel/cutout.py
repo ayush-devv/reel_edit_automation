@@ -193,8 +193,8 @@ class Background:
             bg = next(self.broll).astype(np.float32)
         elif ev.background in ("blur", "dark"):  # portrait mode: blur the room with the person masked out (no halo)
             keep = 1 - alpha
-            num = cv2.GaussianBlur(rgb.astype(np.float32) * keep[..., None], (0, 0), 28)
-            den = cv2.GaussianBlur(keep, (0, 0), 28)[..., None]
+            num = _blur(rgb.astype(np.float32) * keep[..., None], 28)
+            den = _blur(keep, 28)[..., None]
             bg = num / np.maximum(den, 1e-3)
             if ev.background == "dark":
                 bg = bg * 0.45
@@ -207,23 +207,32 @@ class Background:
         return bg
 
 
-def composite(rgb: np.ndarray, alpha: np.ndarray, bg: np.ndarray, edge: float = 1.0) -> np.ndarray:
-    """Person over background: edge colour decontamination, a soft contact shadow, light wrap (`edge` scales the shadow
-    and wrap while the background dissolves in or out)."""
+def _blur(x: np.ndarray, sigma: float) -> np.ndarray:
+    """A wide gaussian at half size (4× cheaper; a soft blur loses nothing to the round trip)."""
     import cv2
 
+    if sigma < 4:
+        return cv2.GaussianBlur(x, (0, 0), sigma)
+    h, w = x.shape[:2]
+    small = cv2.resize(x, (w // 2, h // 2), interpolation=cv2.INTER_AREA)
+    return cv2.resize(cv2.GaussianBlur(small, (0, 0), sigma / 2), (w, h), interpolation=cv2.INTER_LINEAR)
+
+
+def composite(rgb: np.ndarray, alpha: np.ndarray, bg: np.ndarray, ramp: float = 1.0) -> np.ndarray:
+    """Person over background: edge colour decontamination, a soft contact shadow, light wrap (`ramp` scales the shadow
+    and wrap while the background dissolves in or out)."""
     f = rgb.astype(np.float32)
     a = alpha[..., None]
     core = (alpha > 0.97).astype(np.float32)
-    num = cv2.GaussianBlur(f * core[..., None], (0, 0), DECON_SIGMA)
-    den = cv2.GaussianBlur(core, (0, 0), DECON_SIGMA)[..., None]
+    num = _blur(f * core[..., None], DECON_SIGMA)
+    den = _blur(core, DECON_SIGMA)[..., None]
     spread = num / np.maximum(den, 1e-3)
-    edge = np.clip(a * (1 - a) * 4, 0, 1)  # 1 at alpha 0.5
-    fg = f * (1 - edge) + np.where(den > 0.02, spread, f) * edge  # the old background's colour never bleeds into the edge
+    band = np.clip(a * (1 - a) * 4, 0, 1)  # 1 at alpha 0.5
+    fg = f * (1 - band) + np.where(den > 0.02, spread, f) * band  # the old background's colour never bleeds into the edge
     dy, blur, strength = SHADOW
-    sh = cv2.GaussianBlur(np.roll(alpha, dy, axis=0), (0, 0), blur)[..., None]
-    bg = bg * (1 - strength * edge * sh)
-    wrap = cv2.GaussianBlur(bg, (0, 0), 10) * LIGHT_WRAP * edge * a * (1 - cv2.GaussianBlur(alpha, (0, 0), 4)[..., None])
+    sh = _blur(np.roll(alpha, dy, axis=0), blur)[..., None]
+    bg = bg * (1 - strength * ramp * sh)
+    wrap = _blur(bg, 10) * LIGHT_WRAP * ramp * a * (1 - _blur(alpha, 4)[..., None])
     out = fg * a + bg * (1 - a) + wrap
     return np.clip(out, 0, 255).astype(np.uint8)
 
@@ -269,7 +278,7 @@ def window(base: Path, ev, tl, root: Path, out_chunk: Path, matte_out: Path, fac
             r = min(1.0, (j + 1) / (RAMP_F + 1), (n - j) / (RAMP_F + 1))
             r = r * r * (3 - 2 * r)
             new = bg.frame(j, f, a)
-            enc.stdin.write(composite(f, a, f.astype(np.float32) * (1 - r) + new * r if r < 1 else new, edge=r).tobytes())
+            enc.stdin.write(composite(f, a, f.astype(np.float32) * (1 - r) + new * r if r < 1 else new, ramp=r).tobytes())
     finally:
         enc.stdin.close()
     if enc.wait():
