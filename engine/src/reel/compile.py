@@ -921,6 +921,30 @@ def scene_assets(tl: Timeline) -> Timeline:
     return tl.model_copy(update={"assets": assets})
 
 
+def clip_to_scenes(events: list, designed: list) -> list:
+    """Overlay elements (motion, graphics) end where a designed scene begins; one that starts inside a scene is dropped
+    (the validator refuses those; this is the frame-exact backstop after minimum durations and edge snaps)."""
+    out = []
+    for e in events:
+        end = e.end_f
+        if any(ev.start_f <= e.start_f < ev.end_f for ev in designed):
+            continue
+        for ev in designed:
+            if e.start_f < ev.start_f < end:
+                end = ev.start_f
+        if end == e.end_f:
+            out.append(e)
+            continue
+        upd = {"end_f": end}
+        for k in ("reveal_f", "dock_f"):  # a beat that would land under the scene is gone (no cue for it either)
+            if getattr(e, k, None):
+                upd[k] = [f for f in getattr(e, k) if f < end]
+        if getattr(e, "boxes", None):
+            upd["boxes"] = [b.model_copy(update={"end_f": min(b.end_f, end)}) for b in e.boxes if b.start_f < end]
+        out.append(e.model_copy(update=upd))
+    return out
+
+
 def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, total: int, accent: str,
                  base_color: str, cutaways: list[tuple[int, int]], cuts: list[int], word_fixes: dict | None, script: str
                  ) -> list:
@@ -1335,6 +1359,11 @@ def compile_timeline(
             video.append(VideoClip(id=f"{scene_kit.PREFIX}{ev.id}", asset=ev.asset, at_f=ev.start_f, dur_f=ev.end_f - ev.start_f, src_in_us=0,
                                    src_out_us=tb.frame_to_us(ev.end_f - ev.start_f, fps), src=Provenance(item=s.item, words=[s.from_word, s.to_word])))
         captions.hidden = merge_windows(captions.hidden + [[ev.start_f, ev.end_f] for ev in designed])
+        # nothing in the overlay draws over a scene: an element's minimum on-screen time (a stack's 1.2 s) must not carry it
+        # into the scene that follows (trial reel 1: 'SATISFACTION' ghosted over the icon scene's first frames)
+        motion = clip_to_scenes(motion, designed)
+        graphics = [g for g in clip_to_scenes([g for g in graphics if g.kind not in WHOLE_REEL_GRAPHICS], designed)] + \
+            [g for g in graphics if g.kind in WHOLE_REEL_GRAPHICS]
 
     # ---- P2 footage fx under cards and behind the speaker (docs/product/fx-footage.md)
     from reel import fx

@@ -385,6 +385,18 @@ def test_a_list_holds_its_last_point_long_enough_to_read():
     assert a.end_f <= b.start_f
 
 
+def test_overlay_elements_end_where_a_scene_begins():
+    """Trial reel 1: a kinetic_stack's 1.2 s minimum carried 'SATISFACTION' over the next scene's first frames."""
+    stack = Motion(id="m1", kind=MotionKind.kinetic_stack, item="k02", to_item="", from_word=18, to_word=18, band=MotionBand.center, style="",
+                   reason="r", text="PUT", hide_caption=True)
+    scene = _scene(a=20, b=27, text="separate account")
+    tl = compile_timeline(_story(), _finish(motion=[stack], scenes=[scene]), WORDS, CLIPS, FPS, IDX)
+    m, ev = tl.motion[0], tl.designed[0]
+    assert m.end_f <= ev.start_f and all(b.end_f <= ev.start_f for b in m.boxes) and all(f < ev.start_f for f in m.reveal_f)
+    alone = compile_timeline(_story(), _finish(motion=[stack]), WORDS, CLIPS, FPS, IDX).motion[0]
+    assert alone.end_f > ev.start_f  # without the scene it would have run on into those frames
+
+
 def test_scene_reels_lay_cutaways_by_frame_number_and_legacy_reels_keep_their_graph(monkeypatch):
     monkeypatch.setattr(render, "source_size", lambda p: (1080, 1920) if "scenes" in str(p) else (1920, 1080))
     br = Broll(id="b1", asset="br_city", item="k02", from_word=19, to_word=20, mode="full", reason="r")

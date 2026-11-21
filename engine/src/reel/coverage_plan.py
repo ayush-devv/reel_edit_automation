@@ -52,7 +52,8 @@ def scene_lines(style) -> list[str]:
         "scene because every scene shows the words being said, word by word, in its own type). Fill every field, unused ones \"\" / [] / 0. "
         f"Each lasts {scene_kit.MIN_US / 1e6:.0f}–{scene_kit.MAX_US['type_scene'] / 1e6:.1f} s (a list_scene up to {scene_kit.MAX_US['list_scene'] / 1e6:.0f} s), "
         "starts on a word, may run across lines (`to_item`), never in the first second:",
-        "  - `type_scene` (`text` = the 1–4 key words, said in the span, drawn huge; the rest of the line builds around them) — a claim, a contrast, a punchline;",
+        "  - `type_scene` (`text` = the 1–4 key words, said in the span, drawn huge; the rest of the line builds underneath; until a key word is "
+        "said it waits as a faint outline, so start the scene at most a second before its first key word) — a claim, a contrast, a punchline;",
         f"  - `list_scene` (`items` = {scene_kit.LIST_MIN}–{scene_kit.LIST_MAX} point labels ≤ {scene_kit.LIST_ITEM_MAX_CHARS} chars, `reveal_words` = the word where each is said, "
         "`text` = an optional ≤ 5-word title) — the line that names or recaps the points;",
         f"  - `icon_scene` (`items` = 1–{scene_kit.ICONS_MAX} ids from the Icon menu, `reveal_words` = the noun that brings each in, `text` = a 1–4-word label) — "
