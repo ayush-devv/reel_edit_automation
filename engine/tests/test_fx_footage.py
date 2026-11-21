@@ -147,6 +147,26 @@ def test_compile_carries_transitions_backdrops_and_cutouts():
     assert {"backdrops", "cutouts"} <= set(part(tl, FFMPEG_FIELDS)) and Timeline.model_validate_json(tl.model_dump_json()) == tl
 
 
+def test_fx_changes_reach_the_base_hash_and_only_it():
+    """Partial re-render: an fx change alters the ffmpeg slice (the base re-renders, no stale picture); a backdrop-only
+    change leaves the overlay's slice alone (the overlay is not re-rendered for it)."""
+    from reel.schemas.timeline import FFMPEG_FIELDS, REMOTION_FIELDS
+
+    def parts(**kw):
+        tl = compile_timeline(_story(STORY5), _finish(**kw), WORDS, CLIPS, FPS, IDX)
+        return json.dumps(part(tl, FFMPEG_FIELDS), sort_keys=True), json.dumps(part(tl, REMOTION_FIELDS), sort_keys=True)
+
+    plain = parts(graphics=[_card("g1", "k02", 19, 22, style="dark", backdrop="none")])
+    whip0 = parts(graphics=[_card("g1", "k02", 19, 22, style="dark", backdrop="none")], transitions=[_t("t1", "k01", "whip")])
+    whip8 = parts(graphics=[_card("g1", "k02", 19, 22, style="dark", backdrop="none")],
+                  transitions=[Transition(id="t1", after_item="k01", type=TransitionType.whip, frames=8, intensity=0.8, reason="r")])
+    backdrop = parts(graphics=[_card("g1", "k02", 19, 22, style="dark", backdrop="blur")])
+    cut = parts(graphics=[_card("g1", "k02", 19, 22, style="dark", backdrop="none")], cutouts=[_cut("c1", "k03", 1, 4)])
+    assert whip0[0] != whip8[0]  # intensity is part of the picture
+    assert backdrop[0] != plain[0] and backdrop[1] == plain[1]
+    assert cut[0] != plain[0]
+
+
 def test_validator_refuses_designed_transitions_off_real_cuts():
     from reel.validate import validate_finish
 
