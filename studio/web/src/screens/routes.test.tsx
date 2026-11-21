@@ -225,9 +225,12 @@ describe("adjust validation display (FR-8, AC-12)", () => {
     expect(await screen.findByText(/Choose the language spoken/, undefined, T)).toBeInTheDocument();
     expect(sent).toHaveLength(0);
     fireEvent.click(screen.getByRole("radio", { name: "Hindi" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Product screens" }), { target: { value: "/Users/me/screens" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Yes, originals" }));
     fireEvent.click(screen.getByRole("button", { name: /Start edit|Queue edit/ }));
     expect(await screen.findByText(/stop here/, undefined, T)).toBeInTheDocument();
     expect(sent[0].brief.language).toBe("hi");
+    expect(sent[0].brief.inputs).toEqual({ product_screens: ["/Users/me/screens"], camera_angles: [], camera_originals: true, notes: null });
   });
 
   it("a cleared gate can be switched to block in the Quality lab (C3)", async () => {

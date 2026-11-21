@@ -100,6 +100,13 @@ describe("brief form → engine Brief", () => {
     expect(formErrors({ ...EMPTY_FORM, name: "x", minLen: "60", maxLen: "30" })).toHaveProperty("maxLen");
   });
 
+  it("sends the extra inputs block only when something is given", () => {
+    expect(toBrief({ ...EMPTY_FORM, name: "x", language: "en" })).not.toHaveProperty("inputs");
+    const b = toBrief({ ...EMPTY_FORM, name: "x", language: "en", productScreens: " /a/screens \n\nhttps://x.test/demo.mp4", cameraAngles: "/v/A\n/v/B", cameraOriginals: "no", inputNotes: " B starts late " });
+    expect(b.inputs).toEqual({ product_screens: ["/a/screens", "https://x.test/demo.mp4"], camera_angles: ["/v/A", "/v/B"], camera_originals: false, notes: "B starts late" });
+    expect(toBrief({ ...EMPTY_FORM, name: "x", language: "en", cameraOriginals: "yes" }).inputs).toEqual({ product_screens: [], camera_angles: [], camera_originals: true, notes: null });
+  });
+
   it("requires the spoken language (never auto-detected); an old 'auto' template must choose again", () => {
     expect(EMPTY_FORM.language).toBe("");
     expect(formErrors({ ...EMPTY_FORM, name: "x" })).toHaveProperty("language");

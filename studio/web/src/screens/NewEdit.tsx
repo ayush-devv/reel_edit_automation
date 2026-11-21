@@ -398,6 +398,27 @@ export default function NewEdit() {
               <TF label="Reference reel (optional)" value={refUrl} onChange={setRefUrl} placeholder="/Users/you/Downloads/reference.mp4" hint="A video file on this Mac (links aren’t supported). The Editor studies its pacing and caption style." />
             </div>
           </Panel>
+
+          <Panel title="Extra footage (optional)">
+            <p className="mb-4 text-meta text-fg-muted">Some styles need more than the talk: product screens for a tutorial, every camera angle for a multicam edit. Recorded with the brief so the Editor knows they exist; they are not cut into this edit yet.</p>
+            <div className="space-y-4">
+              <TA label="Product screens" value={form.productScreens} onChange={(v) => set("productScreens", v)} rows={2} hint="One file, folder or link per line: screen recordings or screenshots of the product." placeholder="/Users/you/Clients/acme/app-screens" />
+              <TA label="Camera angles" value={form.cameraAngles} onChange={(v) => set("cameraAngles", v)} rows={2} hint="One file or folder per line: every angle of the shoot." placeholder={"/Volumes/Card/A-cam\n/Volumes/Card/B-cam"} />
+              <Field label="Are these the camera originals?" hint="Not compressed copies (from WhatsApp, Drive previews, screen recordings of the footage).">
+                <Segmented
+                  label="Are these the camera originals?"
+                  value={form.cameraOriginals}
+                  onChange={(v) => set("cameraOriginals", v)}
+                  options={[
+                    { value: "", label: "Not said" },
+                    { value: "yes", label: "Yes, originals" },
+                    { value: "no", label: "No, copies" },
+                  ]}
+                />
+              </Field>
+              <TF label="Notes on the extra footage" value={form.inputNotes} onChange={(v) => set("inputNotes", v)} placeholder="e.g. B-cam starts 2 s late" />
+            </div>
+          </Panel>
         </div>
 
         <div className="col-span-12 xl:col-span-7">

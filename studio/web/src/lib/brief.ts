@@ -1,5 +1,5 @@
 // Brief form ⇄ engine Brief (engine/src/reel/brief.py, extra="forbid": only these keys may be sent).
-import type { Brief, UseCategory } from "../api/types";
+import type { Brief, BriefInputs, UseCategory } from "../api/types";
 
 export const PLATFORMS = [
   { id: "platform.instagram_reels", label: "Instagram Reels" },
@@ -59,6 +59,12 @@ export interface BriefForm {
   acceptCredits: boolean;
   /** 3c.1: gentle skin smoothing on the speaker (opt-in; never for minors). */
   beauty: boolean;
+  /** Extra inputs (brief `inputs`): one path or URL per line. */
+  productScreens: string;
+  cameraAngles: string;
+  /** "" = not said. */
+  cameraOriginals: "" | "yes" | "no";
+  inputNotes: string;
 }
 
 export const EMPTY_FORM: BriefForm = {
@@ -85,6 +91,10 @@ export const EMPTY_FORM: BriefForm = {
   purpose: "promo",
   acceptCredits: true,
   beauty: false,
+  productScreens: "",
+  cameraAngles: "",
+  cameraOriginals: "",
+  inputNotes: "",
 };
 
 /** The owner's defaults (Settings → default brief and deliverables, FR-12) applied to an empty form. */
@@ -145,7 +155,21 @@ export function toBrief(f: BriefForm): Brief {
     accept_credits: f.acceptCredits,
     ...(f.beauty ? { beauty: true } : {}),
   };
+  const inputs = toInputs(f);
+  if (inputs) brief.inputs = inputs;
   return brief;
+}
+
+/** The brief's optional `inputs` block, or null when nothing was given (older briefs stay as they were). */
+export function toInputs(f: BriefForm): BriefInputs | null {
+  const inputs: BriefInputs = {
+    product_screens: lines(f.productScreens),
+    camera_angles: lines(f.cameraAngles),
+    camera_originals: f.cameraOriginals === "" ? null : f.cameraOriginals === "yes",
+    notes: opt(f.inputNotes),
+  };
+  const given = inputs.product_screens!.length || inputs.camera_angles!.length || inputs.camera_originals !== null || inputs.notes;
+  return given ? inputs : null;
 }
 
 /** A saved template (server-side) back into a form: unknown keys dropped, missing keys from EMPTY_FORM. */
@@ -155,6 +179,7 @@ export function templateToForm(t: Record<string, unknown>): BriefForm {
     if (k in t && typeof t[k] === typeof EMPTY_FORM[k]) (f as unknown as Record<string, unknown>)[k] = t[k];
   }
   if (!isLanguage(f.language)) f.language = ""; // a template saved with the old "auto" must choose again
+  if (!["", "yes", "no"].includes(f.cameraOriginals)) f.cameraOriginals = "";
   return { ...f, name: "" };
 }
 
