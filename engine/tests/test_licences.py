@@ -46,6 +46,22 @@ def test_resolution_order_id_then_licence_text_then_pack(reg):
     assert reg.resolve({"license": "mystery licence"}) is None
 
 
+def test_bundled_fonts_and_icon_sets_are_registered_with_their_own_notice(reg):
+    import json
+
+    pkg = json.loads((assets.ASSETS_DIR.parent / "renderer" / "package.json").read_text())["dependencies"]
+    fonts = {"inter": "Inter", "plus-jakarta-sans": "Plus Jakarta Sans", "instrument-serif": "Instrument Serif",
+             "playfair-display": "Playfair Display", "caveat": "Caveat", "anton": "Anton", "bebas-neue": "Bebas Neue"}
+    assert {k.split("/")[1] for k in pkg if k.startswith("@fontsource/")} == set(fonts)  # every bundled font has a row
+    for slug, name in fonts.items():
+        src = {"source": f"Fontsource {name}"}
+        assert reg.resolve(src).id == "ofl-1.1" and reg.notice(src) == f"ofl-{slug}.txt"
+        assert f"The {name} Project Authors" in reg.path(reg.notice(src)).read_text()  # the font's own copyright line
+    assert reg.resolve({"source": "Lucide icons"}).id == "isc" and reg.resolve({"source": "Phosphor icons"}).id == "mit"
+    assert "Cole Bemis" in reg.path(reg.notice({"source": "Lucide icons"})).read_text()  # Feather-derived icons' MIT terms
+    assert not reg.licences["ofl-1.1"].blocked and reg.resolve({"license": "OFL-1.1"}).id == "ofl-1.1"
+
+
 def test_clean_assets_pass(reg):
     assert _r(reg, {"license": "CC0-1.0"}) == []
     assert _r(reg, {"license": "CC-BY-4.0", "attribution": CC_BY_CREDIT}) == []
