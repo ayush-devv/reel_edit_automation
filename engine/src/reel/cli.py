@@ -489,6 +489,18 @@ def _cmd_assets_fetch(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_assets_synth(args: argparse.Namespace) -> int:
+    from reel import fetch_assets
+
+    res = fetch_assets.synth()
+    print(f"synthesised {res['sfx_new']} SFX ({res['source']}, owned) → {res['folder']}")
+    for (mood, role), n in res["by_mood_role"].items():
+        print(f"  {mood:10} {role:8} {n}")
+    for p in res["problems"]:
+        print(f"note: {p}")
+    return 0
+
+
 def _cmd_bakeoff(args: argparse.Namespace) -> int:
     import time
 
@@ -1008,6 +1020,9 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--sonniss-pattern", help="regex on member paths to take (default: every categorised sound)")
     p.add_argument("--sonniss-per-category", type=int, default=12)
     p.set_defaults(func=_cmd_assets_fetch)
+
+    p = asub.add_parser("synth", help="(re)generate the mood-tagged synthesised SFX pack (assets/sfx/synth, owned) and index it; offline")
+    p.set_defaults(func=_cmd_assets_synth)
 
     p = asub.add_parser("remeasure-music", help="re-measure beats, downbeats and the drop of the music library (Beat This! if installed)")
     p.set_defaults(func=_cmd_remeasure_music)

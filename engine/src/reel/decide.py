@@ -214,12 +214,23 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
                      f"tokens you may override: {', '.join(sorted((f.get('tokens') or {}).keys()))}")
     lines.append("")
     lines += ["## SFX library (pick by id; a handful per reel — ~8 reads as designed, ~20 as generic)", ""]
-    menu = library.sfx_menu(_allowed(inp.idx, inp.idx.sfx))
+    sfx = _allowed(inp.idx, inp.idx.sfx)
+    menu = library.sfx_menu(sfx)
     if not menu:
         lines += ["Empty — use none.", ""]
     for cat, items in menu.items():
-        lines.append(f"- **{cat}**: " + ", ".join(f"`{e['id']}` {e.get('name', '')} ({e['duration_ms']} ms, peak at {e['peak_ms']} ms)" for e in items))
+        lines.append(f"- **{cat}**: " + ", ".join(f"`{e['id']}` {e.get('name', '')} ({e['duration_ms']} ms, peak at {e['peak_ms']} ms"
+                                                   + (f"; {' '.join(e['tags'])}" if e.get("tags") else "") + ")" for e in items))
     lines.append("")
+    if palettes := library.sfx_palettes(sfx):
+        from reel.sfx_synth import ROLE_USE
+
+        lines += ["### Sound palettes by mood (pick the palette that fits this reel's mood and put each sound on a visible moment)", "",
+                  "Roles: " + "; ".join(f"{r} = {u}" for r, u in ROLE_USE.items()) + ". Each sound's peak lands on its anchor (a rise builds up to it, a whoosh swells through it).", ""]
+        for mood, roles in palettes.items():
+            lines.append(f"- **{mood}**: " + "; ".join(f"{role} " + ", ".join(f"`{e['id']}` " + (e.get("pitch") or f"{e['duration_ms'] / 1000:g} s") for e in es)
+                                                       for role, es in roles.items()))
+        lines.append("")
     lines += _library("Music library (bed starts so a beat lands on the first cut; ducked under speech; a track with drop_ms "
                       "is started so its drop lands exactly as the hook ends — a lift into the body of the reel)",
                       _allowed(inp.idx, inp.idx.music), ("title", "mood", "energy", "bpm", "feel", "duration_ms", "drop_ms"))
