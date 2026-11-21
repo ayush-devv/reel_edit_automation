@@ -284,7 +284,7 @@ const Flashes: React.FC<{ flashes: Flash[] }> = ({ flashes }) => {
   const f = flashes.find((x) => Math.abs(frame - x.at_f) <= x.frames / 2);
   if (!f) return null;
   const opacity = Math.max(0, 1 - Math.abs(frame - f.at_f) / Math.max(1, f.frames / 2));
-  return <AbsoluteFill style={{ backgroundColor: "#FFFFFF", opacity }} />;
+  return <AbsoluteFill style={{ backgroundColor: f.color || "#FFFFFF", opacity }} />;
 };
 
 // ------------------------------------------------------------------ picture-in-picture b-roll

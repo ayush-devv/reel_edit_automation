@@ -95,7 +95,7 @@ def reorder(story: StoryPlan, fin: FinishPlan, order: list[str]) -> tuple[StoryP
         "punch_ins": keep_bound("punch_ins", fin.punch_ins), "speeds": keep_bound("speeds", fin.speeds),
         "holds": keep_bound("holds", fin.holds), "sfx": keep_bound("sfx", fin.sfx), "broll": keep_bound("broll", fin.broll),
         "effects": keep_bound("effects", fin.effects), "graphics": graphics, "transitions": transitions,
-        "layouts": keep_bound("layouts", fin.layouts),
+        "layouts": keep_bound("layouts", fin.layouts), "cutouts": keep_bound("cutouts", fin.cutouts),
         "captions": fin.captions.model_copy(update={"emphasis_words": emphasis}),
     })
     return new_story, new_fin, {"dropped": dropped, "removed": counts}
@@ -187,6 +187,7 @@ def cut_words(story: StoryPlan, fin: FinishPlan, item_id: str, remove: list[list
         "punch_ins": rebind("punch_ins", fin.punch_ins, "at_word"),
         "broll": rebind("broll", fin.broll, "from_word", "to_word"),
         "effects": rebind("effects", fin.effects, "from_word", "to_word"),
+        "cutouts": rebind("cutouts", fin.cutouts, "from_word", "to_word"),
         # whole-reel graphics keep their item: the first part keeps the line's id
         "graphics": [g for g in fin.graphics if g.kind.value in WHOLE_REEL_GRAPHICS]
         + rebind("graphics", [g for g in fin.graphics if g.kind.value not in WHOLE_REEL_GRAPHICS], "from_word", "to_word"),

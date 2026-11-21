@@ -271,8 +271,10 @@ const TextCard: React.FC<{ g: Graphic; p: OverlayProps }> = ({ g, p }) => {
   const dur = g.end_f - g.start_f;
   const wipe = tween(local, 0, sec(0.35, p.fps), power3Out);
   const leave = tween(f, g.end_f - sec(0.3, p.fps), sec(0.3, p.fps), power2In);
-  const bg = g.style === "light" ? "#F4EFE6" : g.style === "color" ? g.accent : "#0B0D12";
-  const ink = inkOn(bg);
+  // clear (P2): no plate; the words sit on the footage, which the base render blurs / dims under the card (backdrop)
+  const clear = g.style === "clear";
+  const bg = clear ? "transparent" : g.style === "light" ? "#F4EFE6" : g.style === "color" ? g.accent : "#0B0D12";
+  const ink = clear ? "#FFFFFF" : inkOn(bg);
   const words = g.text.split(/\s+/).filter(Boolean);
   const maxW = safeW(p) - 40;
   const longest = Math.max(...words.map((w) => w.length), 1);
@@ -291,7 +293,7 @@ const TextCard: React.FC<{ g: Graphic; p: OverlayProps }> = ({ g, p }) => {
           const k = tween(local, sec(0.2, p.fps) + i * sec(0.08, p.fps), sec(0.6, p.fps), power4Out);
           return (
             <span key={i} style={{ display: "inline-block", margin: `0 ${size * 0.13}px`, opacity: k, transform: `translateY(${(1 - k) * 60}%)`,
-                                   filter: `blur(${(1 - k) * 12}px)` }}>{w}</span>
+                                   filter: `blur(${(1 - k) * 12}px)`, textShadow: clear ? "0 6px 28px rgba(0,0,0,0.6)" : undefined }}>{w}</span>
           );
         })}
       </div>

@@ -38,6 +38,31 @@ HOOK_CLEAR_US = 1_000_000  # no cut-out in the reel's first second (the hook mus
 HEX = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 
+def context_lines(fx_max: dict[str, int] | None) -> list[str]:
+    """The finish context's capability lines for the footage fx a house style allows. Without a style that sets
+    `fx_max` the Editor gets one neutral line, so the default reel is edited as before."""
+    allowed = {k: v for k, v in (fx_max or {}).items() if v > 0}
+    if not allowed:
+        return ['- Footage fx fields: leave transition `intensity` 0 and `color` "", every `backdrop` none and `cutouts` [] in this reel.']
+    cap = ", ".join(f"{k} ≤ {v}" for k, v in allowed.items())
+    out = [f"- Footage fx (this style allows {cap} per reel; fill every field, unused ones 0 / \"\" / none / []):"]
+    kinds = [k for k in ("light_leak", "zoom_blur", "whip") if k in allowed]
+    if kinds:
+        desc = {"light_leak": "`light_leak` (8–24 frames: a warm wash and defocus peaking on the cut; a section change or a reveal)",
+                "zoom_blur": "`zoom_blur` (6–14: radial zoom blur with colour fringes; an energetic push into a point; `color` = a bloom at the cut)",
+                "whip": "`whip` with `intensity` > 0 (6–12: a fast pan with motion blur; into a list or the next point)"}
+        out.append("  - Designed transitions at a real cut (`transitions`, `intensity` 0.2–1, `color` \"\" or #RRGGBB): " + "; ".join(desc[k] for k in kinds)
+                   + ". Never where the next line continues the same take (the engine refuses it); ≥ 2 s apart. Other transition types: intensity 0, color \"\".")
+    if "backdrop" in allowed:
+        out.append("  - `backdrop` on a card or motion element (blur | dim | blur_dim; none = default): the footage under it defocuses and/or "
+                   "darkens while it is on (≤ 6 s) — graphics over a blurred speaker. `text_card` style `clear` (no plate) needs one.")
+    if "cutout" in allowed:
+        out.append("  - `cutouts` ({id, item, from_word, to_word, background, asset, color, text, reason}): the speaker cut out over a new "
+                   "background for 1–6 s of one line with one person on screen: `color` / `gradient` (from `color`, \"\" = accent), `blur` / "
+                   "`dark` (the room defocused), `broll` (`asset` = a b-roll id), `original` (only with text); `text` = 1–4 words behind the speaker.")
+    return out
+
+
 def designed(t) -> bool:
     """A transition P2 renders (a new kind, or an old one with intensity): the new rules apply only to these."""
     kind = getattr(t.type, "value", t.type)

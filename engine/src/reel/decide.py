@@ -21,7 +21,7 @@ from reel import brief as brief_mod
 from reel.compile import ClipInfo, dry_run
 from reel.schemas.perception import WordTable
 from reel.schemas.plan import FinishPlan, Revision, StoryPlan
-from reel.validate import (Issue, apply_story_patch, errors, layout_face_issues, stackable_items, story_seconds, validate_finish, validate_story,
+from reel.validate import (Issue, apply_story_patch, errors, perception_issues, stackable_items, story_seconds, validate_finish, validate_story,
                            validate_style)
 from reel.workspace import Workspace, atomic_write_bytes, atomic_write_json
 
@@ -168,6 +168,8 @@ def project_brief(inp: Inputs) -> brief_mod.Brief | None:
 
 
 def finish_pack(inp: Inputs, story: StoryPlan) -> str:
+    from reel import fx as fx_mod
+
     lines = ["# What the renderer can do in this build", "",
              "- Colour: pick a look + strength (0.3–0.6 typical; `none` keeps the corrected footage).",
              "- Speed: 0.25–4× on items with no speech only (validator rejects speech); `ramp_to` eases the speed to a second value by the item's end (a speed ramp; 0 = constant).",
@@ -176,6 +178,7 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "The engine already starts the music so the most cuts land on beats.",
              "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none.",
              "- Transitions: hard cut (default, nothing to add); `flash`, `zoom`, `whip`, `blur`, `dip_to_black`, `dip_to_white` (bright reset), `glitch` (RGB split + noise; tech/energy) — 2–15 frames, centred on the cut. Use rarely, on a real beat change.",
+             *fx_mod.context_lines(getattr(inp.style, "fx_max", None)),  # P2: offered only when the house style allows them
              "- Hook title: a short on-screen title over the opening line (≤ 7 words, ≤ 42 chars), or \"\" for none; style `card` or `behind` (behind the speaker's head — needs a clearly visible person).",
              "- Punch-ins: yes (scale 1.0–2.0, instant or ramped)." + punch_cap_note(inp),
              "- Split screen (`layouts`: {item, layout: `stack`, reason}; default none): the two people of a wide two-shot one above the other, each framed on "
@@ -431,7 +434,7 @@ def _check_story(inp: Inputs):
 def _check_finish(inp: Inputs, story: StoryPlan):
     def check(fin: FinishPlan) -> list[Issue]:
         issues = validate_finish(fin, story, inp.words, inp.idx, inp.kids)
-        issues += layout_face_issues(inp.ws, fin, story, inp.words)  # split screens need two people on screen (perception)
+        issues += perception_issues(inp.ws, fin, story, inp.words)  # split screens need two people, cut-outs one (perception)
         if inp.style is not None:  # house style: locked fields are errors, the rest warnings; brand-kit fields skipped
             issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
         if fin.hook_title.style == "behind" and fin.hook_title.text.strip() and story.items:

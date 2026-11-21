@@ -118,6 +118,7 @@ QA_GATES = {
     "broll_repeat": "warn",  # G2.3: the same or a near-identical cutaway twice
     "client_style_drift": "warn",
     "beauty_strength": "warn",  # 3c.1: the beauty pass took too much detail from the face  # 3a.2: departs from this client's approved reels on two or more counts
+    "cutout_matte": "warn",  # P2: a cut-out's matte failed its quality check on the real frames, so that line was left as shot
 }
 GATE_OVERRIDES_FILE = "gates.json"  # in ~/.config/reel (or $REEL_CONFIG_DIR): the owner's warn ↔ block switches (UI C3)
 
