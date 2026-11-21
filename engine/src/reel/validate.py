@@ -876,9 +876,14 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
             issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)} or \"\"."))
         def icon_ok(fld: str, icon: str) -> None:
             if icon.strip() and mo.icon_uri(icon) is None:
-                issues.append(Issue("unknown_icon", f"{path}.{fld}", f"Icon '{icon}' is not available.",
-                                    "Use an id from the icon sets (lucide:clock, ph:rocket-launch, noto:fire) or one standard emoji; "
-                                    "the sets come with the renderer (renderer/node_modules)."))
+                from reel import icons
+
+                near = icons.nearest(icon)
+                issues.append(Issue("unknown_icon", f"{path}.{fld}", f"Icon '{icon}' is not a real id in the icon sets.",
+                                    (f"Use one of the nearest real ids: {', '.join(near)} — or another id from the icon menu in the finish "
+                                     "context, or one standard emoji." if near else
+                                     "Use an id from the icon menu in the finish context, or one standard emoji (the icon sets come with "
+                                     "the renderer: renderer/node_modules is missing).")))
 
         def words_between(lo: int, hi: int, what: str) -> None:
             if not lo <= n_words <= hi:

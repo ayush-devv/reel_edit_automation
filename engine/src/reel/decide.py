@@ -209,12 +209,12 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "its word and docks into a tracker at the top that fills through the list until to_word; one list at a time;",
              "  - `keyword_swap` (from_word = to_word = one caption word; `face` script | serif | condensed | display; `color_role` problem | answer | neutral) "
              "— the line's key word changes typeface; 1–4 per reel.",
-             "  - `icon_pop` (`icon` = an iconify id lucide:<name> | ph:<name> | noto:<name>, or one emoji; `text` = optional label of ≤ 3 words) — "
+             "  - `icon_pop` (`icon` = an id from the Icon menu below, exactly as written, or one emoji; `text` = optional label of ≤ 3 words) — "
              "the icon pops on from_word, when its noun is spoken; at most one per line, never a decoration without a noun;",
              "  - `mark` (`mark` highlight | strike | underline | circle | box; `text` = the word(s) marked; `color_role` problem for a strike) — a hand-drawn "
              "stroke as from_word is said: with one word of a kinetic_stack in the same band during its span it draws on that stack word, else it shows "
              "its own 1–4 words in its band; for jokes, contrasts and the answer, 1–3 per reel;",
-             "  - `orbit_ring` (`text` = 1–2 centre words, `items` = 0–6 icon ids orbiting (else `count` dots, 0 = 3); style \"face\": around the speaker's "
+             "  - `orbit_ring` (`text` = 1–2 centre words, `items` = 0–6 Icon menu ids orbiting (else `count` dots, 0 = 3); style \"face\": around the speaker's "
              "face instead, band center, text \"\") — when a line names several things that belong together; a designed accent;",
              "  - `path_trail` (`text` = 1–4 words, `reveal_words` [] or one per word) — a glowing dot runs along a curve and the words fade up behind it: "
              "a line that moves from one state to another (boring → exciting); a designed accent;",
@@ -268,6 +268,11 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
         lines.append(f"- `{lid}` {a.get('name', '')} — {a.get('description', '')} ({a.get('duration_ms', 0) / 1000:.1f} s, {a.get('aspect', '?')}; "
                      f"tags: {', '.join(a.get('tags', [])[:6])}; {a.get('source', '')})")
     lines.append("")
+    from reel import icons
+
+    menu_ids = icons.menu(talk)  # real ids named after this talk's nouns (an id not in the sets fails validation)
+    lines += ["## Icon menu (for the motion icon pops, orbit ring items and burst icons: use these ids exactly; one standard emoji also works)", ""]
+    lines += [", ".join(f"`{i}`" for i in menu_ids) if menu_ids else "Empty — the icon sets are not installed; use one standard emoji.", ""]
     lines += ["## B-roll (cutaways over the voice; `full` replaces the picture, `pip` = picture-in-picture card). "
               "Ranked by how well each clip's description matches your kept lines; “suits” names the lines it fits best.", ""]
     from reel.broll import usable
@@ -335,20 +340,49 @@ class Decision:
     warnings: list[Issue]
 
 
+def _attempt_record(plan: BaseModel | None, issues: list[Issue]) -> dict:
+    """One validator pass over a returned plan: its error codes and, for a finish plan, how many motion elements passed."""
+    errs = errors(issues)
+    rec: dict = {"ok": plan is not None and not errs, "errors": sorted(f"{i.code}@{i.path}" for i in errs)}
+    motion = getattr(plan, "motion", None)
+    if isinstance(motion, list):
+        bad = {i.path.split(".")[0] for i in errs if i.path.startswith("motion[")}
+        rec["motion"] = {"elements": len(motion), "failed": len(bad), "kinds": sorted({getattr(m.kind, "value", m.kind) for m in motion})}
+    return rec
+
+
+def _log_validation(ws: Workspace, label: str, attempts: list[dict], cost: float) -> None:
+    """log/validation.jsonl: per decision, every validator pass and the revise rounds it took (the trial's pass rate)."""
+    first = attempts[0]
+    rec = {"label": label, "passed_first": first["ok"], "revise_rounds": len(attempts) - 1, "ok": attempts[-1]["ok"],
+           "cost_usd": round(cost, 4), "attempts": attempts}
+    if "motion" in first and first["motion"]["elements"]:
+        mo_ = first["motion"]
+        rec["motion_pass_rate_first"] = round(1 - mo_["failed"] / mo_["elements"], 3)
+    p = ws.path("log", "validation.jsonl")
+    p.parent.mkdir(parents=True, exist_ok=True)
+    with p.open("a") as f:
+        f.write(json.dumps(rec) + "\n")
+
+
 def decide(caller: Caller, ws: Workspace, *, label: str, prompt: str, model: type[BaseModel], persona: Path, effort: str,
            check: Callable[[BaseModel], list[Issue]], resume: str | None = None) -> Decision:
     sch = schema(model)
     log_file = ws.path("log", "runs.jsonl")
     res = caller(prompt, sch, cwd=ws.root, persona_file=persona, effort=effort, resume=resume, log_file=log_file, label=label)
     calls, cost = 1, res.cost_usd or 0.0
+    attempts: list[dict] = []
     for attempt in range(MAX_RETRIES + 1):
         plan, issues = _parse(model, res.data)
         if plan is not None:
             issues = check(plan)
+        attempts.append(_attempt_record(plan, issues))
         if plan is not None and not errors(issues):
+            _log_validation(ws, label, attempts, cost)
             return Decision(plan, res.session_id, calls, round(cost, 4), issues)
         if attempt == MAX_RETRIES:
             atomic_write_json(ws.path("plan", f"{label}_issues.json"), {"data": res.data, "issues": [i.as_dict() for i in issues]})
+            _log_validation(ws, label, attempts, cost)
             raise DecisionError(f"{label}: plan still invalid after {MAX_RETRIES} fixes — see plan/{label}_issues.json")
         fix = ("The engine rejected your plan. Fix every error below (each has a `fix`) and return the complete corrected plan.\n\n"
                + _issues_json(errors(issues)))
