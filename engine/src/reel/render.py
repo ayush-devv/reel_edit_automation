@@ -803,7 +803,7 @@ def verify(tl: Timeline, path: Path) -> dict:
     info = tools.ffprobe_json(path)
     v = next(s for s in info["streams"] if s["codec_type"] == "video")
     a = next((s for s in info["streams"] if s["codec_type"] == "audio"), None)
-    frames = len(tools.ffprobe_frame_times(path))
+    frames = tools.ffprobe_frame_count(path)
     a_dur = float(a["duration"]) if a and a.get("duration") else 0.0
     v_dur = float(Fraction(tl.duration_f) / fps)
     res = {"frames": frames, "frames_expected": tl.duration_f, "size": f"{v['width']}x{v['height']}",

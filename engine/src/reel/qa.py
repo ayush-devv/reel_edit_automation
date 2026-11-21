@@ -632,9 +632,9 @@ def frozen_and_black(tl: Timeline, final: Path, dips: list[tuple[int, int]]) -> 
 
 
 def frame_and_loudness(tl: Timeline, final: Path) -> list[GateResult]:
-    from reel.tools import ffprobe_frame_times
+    from reel.tools import ffprobe_frame_count
 
-    frames = len(ffprobe_frame_times(final))
+    frames = ffprobe_frame_count(final)
     m = mix.measure(final)
     problems = mix.check_delivery(m)
     return [GateResult("frame_count", frames == tl.duration_f, mode="block", detail=f"{frames}/{tl.duration_f} frames"),
