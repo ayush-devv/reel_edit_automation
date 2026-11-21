@@ -65,6 +65,7 @@ def scene_lines(style) -> list[str]:
         "three different reels), `color_role` "
         "answer | problem | neutral for the key words. Never three scenes of one kind in a row. Nothing else draws over a scene (no motion, graphic, "
         "b-roll, effect, cut-out); no transition at a cut a scene covers or touches. The engine adds the sound (a whoosh in, a note per point …).",
+        "- In this style a `kinetic_stack` on a speaker line holds at most 20 characters (one big line); a longer key phrase is a type_scene.",
         "- **Coverage** (`coverage`): one entry per story item, in order: `source` speaker | scene | broll | backdrop_card | pip and `shown_by` = "
         "the ids that show it ([] for speaker). Decide it first, then place the scenes and b-roll.",
     ]

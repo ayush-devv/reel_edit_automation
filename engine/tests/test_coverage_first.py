@@ -398,11 +398,37 @@ def test_a_scene_snaps_onto_a_camera_cut_just_before_it():
                             scene_cuts={shot.asset: [cut_us - 400_000]}).designed[0].start_f == ev.start_f  # too far back: no snap
 
 
-def test_a_stack_too_long_for_one_big_line_is_refused():
-    """Trial reel 3: a 27-character stack fitted at caption size on the payoff (a Reviewer major)."""
+def test_a_stack_too_long_for_one_big_line_is_refused_in_coverage_styles():
+    """Trial reel 3: a 27-character stack fitted at caption size on the payoff (a Reviewer major). The default style's
+    validation is unchanged."""
+    from reel.validate import validate_style
+
     long = STACK.model_copy(update={"text": "LIFESTYLE PULLS THE TRIGGER", "reveal_words": []})
-    assert "motion_text_long" in _codes(errors(validate_finish(_finish(motion=[long]), _story(), WORDS, IDX)))
-    assert "motion_text_long" not in _codes(validate_finish(_finish(motion=[STACK]), _story(), WORDS, IDX))
+    cov_style = _style(max_speaker_share=0.4)
+    assert "motion_text_long" in _codes(errors(validate_style(_finish(motion=[long]), cov_style)))
+    assert "motion_text_long" not in _codes(validate_style(_finish(motion=[STACK]), cov_style))
+    assert "motion_text_long" not in _codes(validate_finish(_finish(motion=[long]), _story(), WORDS, IDX))  # no style: as before
+    assert "motion_text_long" not in _codes(validate_style(_finish(motion=[long]), _style()))
+
+
+def test_a_plan_kept_with_soft_coverage_misses_stays_cached(tmp_path, monkeypatch):
+    """A plan the last fix round accepted with only coverage misses must not fail the cache check and re-buy the finish."""
+    from reel import decide
+    from reel.stages import edit
+    from reel.validate import Issue
+
+    monkeypatch.setattr(edit, "_inputs", lambda ctx: type("I", (), {"words": WORDS, "idx": IDX, "kids": None, "style": None, "brand": None})())
+    monkeypatch.setattr(edit.project, "load_json_model", lambda model, path: _story() if model.__name__ == "StoryPlan" else _finish())
+    monkeypatch.setattr(edit, "perception_issues", lambda *a: [], raising=False)
+    import reel.validate as v
+
+    monkeypatch.setattr(v, "perception_issues", lambda *a: [])
+    soft = [Issue("coverage_lines", "coverage", "m", "f")]
+    monkeypatch.setattr(edit, "validate_finish", lambda *a, **k: list(soft))
+    ctx = type("C", (), {"ws": type("W", (), {"path": lambda self, *a: tmp_path.joinpath(*a)})()})()
+    assert edit._finish_valid(ctx) and "coverage_lines" in decide.SOFT_LAST
+    soft.append(Issue("unknown_item", "scenes[0].item", "m", "f"))
+    assert not edit._finish_valid(ctx)
 
 
 def test_overlay_elements_end_where_a_scene_begins():

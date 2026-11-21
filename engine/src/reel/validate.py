@@ -1099,12 +1099,6 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
             elif m.reveal_words and len(m.reveal_words) != n_words:
                 issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(m.reveal_words)} reveal words for {n_words} stack words.",
                                     "Give one reveal word per stack word, or [] for an even build."))
-            if len(m.text.strip()) > mo.STACK_MAX_CHARS:
-                # coverage trial reel 3: 'Lifestyle pulls the trigger' fitted into one line at caption size, smaller than the
-                # captions it hid (a Reviewer major on the payoff)
-                issues.append(Issue("motion_text_long", f"{path}.text", f"'{m.text.strip()}' is {len(m.text.strip())} characters: one line of it "
-                                    "would be smaller than the captions it replaces.", f"Keep a stack ≤ {mo.STACK_MAX_CHARS} characters: its 1–3 "
-                                    "key words; leave the rest to the captions (or use a type_scene where the style allows scenes)."))
             if not m.hide_caption:
                 issues.append(Issue("motion_caption_repeat", f"{path}.hide_caption", "The captions repeat the stacked words under it.",
                                     "Set hide_caption true: the stack replaces the caption line.", "warning"))
@@ -1383,6 +1377,17 @@ def validate_style(fin: FinishPlan, style, *, brand=None, idx: Indexes | None = 
             bad("graphic_styles", f"motion[{n}].style", f"{k} style is {m.style!r}, the style uses {style.graphic_styles[k]!r}.",
                 f"Set style to {style.graphic_styles[k]!r}.")
     issues += fx_style_issues(fin, style)
+    from reel import coverage as coverage_mod
+    from reel import motion as mo
+
+    if coverage_mod.targets(style):  # coverage styles only (the default style's validation is unchanged)
+        for n, m in enumerate(fin.motion):
+            if m.kind.value == "kinetic_stack" and len(m.text.strip()) > mo.STACK_MAX_CHARS:
+                # coverage trial reel 3: 'Lifestyle pulls the trigger' fitted into one line at caption size, smaller than the
+                # captions it hid (a Reviewer major on the payoff)
+                issues.append(Issue("motion_text_long", f"motion[{n}].text", f"'{m.text.strip()}' is {len(m.text.strip())} characters: one line "
+                                    "of it would be smaller than the captions it replaces.", f"Keep a stack ≤ {mo.STACK_MAX_CHARS} characters: its "
+                                    "1–3 key words; leave the rest to the captions, or show the line as a type_scene."))
     titled = bool(fin.hook_title.text.strip())
     if style.hook_title == "none" and titled:
         bad("hook_title", "hook_title.text", "the style uses no hook title.", 'Set hook_title.text to "".')

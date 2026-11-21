@@ -264,7 +264,8 @@ def _finish_valid(ctx: StageContext) -> bool:
     issues += perception_issues(ctx.ws, fin, story, inp.words)
     if inp.style is not None:  # a cached plan must also meet locks added to the house style since it was made
         issues += validate_style(fin, inp.style, brand=inp.brand, idx=inp.idx, reel_s=story_seconds(story, inp.words))
-    return not errors(issues)
+    # coverage misses the finish pass already accepted on its last round (decide.SOFT_LAST) never re-buy it on a later run
+    return not [i for i in errors(issues) if i.code not in decide.SOFT_LAST]
 
 
 def _finish(ctx: StageContext) -> dict:
