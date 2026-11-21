@@ -482,13 +482,13 @@ def create_app(settings: Settings | None = None, launcher=None) -> FastAPI:
         if not opts or not opts.get("input"):
             raise ApiError(400, "this project has never been started (no run_options.json)")
         busy(pid, ws)
+        args = _run_args(ws, {k: v for k, v in opts.items() if k != "preview_first"})  # a refused run (no language) leaves the pick unapplied
         try:
             preview.choose(Workspace(ws), body.option)
         except ValueError as exc:
             raise ApiError(400, str(exc)) from exc
         footage = projects.studio_meta(ws).get("footage_s")
-        opts = {k: v for k, v in opts.items() if k != "preview_first"}
-        return {"job": submit(pid, "run", cli(*_run_args(ws, opts)), ws=ws, est_gb=estimate_run_gb(footage), label=f"Edit with look {body.option}")}
+        return {"job": submit(pid, "run", cli(*args), ws=ws, est_gb=estimate_run_gb(footage), label=f"Edit with look {body.option}")}
 
     @app.get("/api/projects/{pid}/checkin")
     def checkin_get(pid: str):

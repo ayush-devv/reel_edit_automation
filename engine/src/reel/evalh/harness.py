@@ -140,7 +140,8 @@ def score_reel(r: dict, ws: Workspace, *, asr_backend, kappa: float | None, styl
     language = config.whisper_language(r.get("language"))  # the manifest's language, never auto-detected
     heard, _ = asr_backend.transcribe(extract_wav(final_ours, ws.path("eval", "ours.wav")), language, None)
     raw = project.word_table(ws)
-    g = gold.load_gold(_abs(r["final"]), raw, asr_backend, config.EVAL_DIR / "cache" / f"{r['id']}.gold.json", language=language)
+    g = gold.load_gold(_abs(r["final"]), raw, asr_backend, config.EVAL_DIR / "cache" / f"{r['id']}.{language}.gold.json",
+                       language=language)  # keyed by language: caches from auto-detect runs are not reused
     score, detail = gold.score_workspace(ws, g, heard_ours=heard, ours_cuts=len(visual.scene_cuts(final_ours)), kappa=kappa)
     if style_lib:
         from reel.evalh import style

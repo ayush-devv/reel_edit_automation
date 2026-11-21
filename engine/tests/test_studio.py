@@ -476,6 +476,18 @@ def test_retry_without_a_language_is_refused(env):
     assert env["c"].post("/api/projects/old/retry", json={}).status_code == 200  # the brief says it
 
 
+def test_a_hook_pick_without_a_language_is_refused_before_it_is_applied(env):
+    ws = make_project(env["root"], "old")
+    opts = json.loads((ws / "run_options.json").read_text())
+    _w(ws / "run_options.json", {**opts, "language": None})
+    _w(ws / "export" / "preview" / "preview.json", {"frames": 90, "chosen": None, "options": {
+        "A": {"caption_family": "bold_pop", "look": "clean", "file": "export/preview/hook_A.mp4", "plan": {}},
+        "B": {"caption_family": "clean_phrase", "look": "warm", "file": "export/preview/hook_B.mp4", "plan": {"look": "warm"}}}})
+    r = env["c"].post("/api/projects/old/preview/choose", json={"option": "B"})
+    assert r.status_code == 400 and r.json()["detail"]["field"] == "language"
+    assert json.loads((ws / "export" / "preview" / "preview.json").read_text())["chosen"] is None
+
+
 def test_delete_moves_to_trash(env):
     make_project(env["root"])
     assert env["c"].delete("/api/projects/p1").status_code == 204
