@@ -68,3 +68,29 @@ def test_validator_accepts_numbered_cards_and_still_checks_counters_and_claims()
     assert not any(p in ("graphics[0].text", "graphics[1].text") for _c, p in issues)  # list numbering passes
     assert ("number_unspoken", "graphics[2].text") in issues or ("number_mismatch", "graphics[2].text") in issues
     assert any(p == "graphics[3].text" and c in ("counter_unspoken", "number_mismatch") for c, p in issues)  # a counter is a claim
+
+
+# ------------------------------------------------------------------ (e) creator-energetic: a selectable register
+
+
+def test_creator_energetic_is_a_shared_style_whose_rules_reach_the_finish_context():
+    from reel import styles
+
+    st = styles.load("creator-energetic")
+    assert st.editor_rules and any("beat map" in r for r in st.editor_rules)
+    assert "editor_rules" not in styles.LOCKABLE  # guidance, never an error the Editor must fix
+    md = styles.pack_md(st)
+    assert "# House style (follow this): `creator-energetic`" in md
+    assert "## Editing rules for this style (they replace the persona's default restraint)" in md
+    assert "- No plain stretch: the picture changes" in md and '"editor_rules"' not in md  # rules as text, not in the json
+    assert {"zoom", "blur", "dip_to_black"} <= set(st.transitions) and st.punch_in == "instant"
+
+
+def test_without_a_style_nothing_changes():
+    from reel import styles
+    from reel.decide import FINISH_PERSONA
+
+    assert styles.pack_md(None) == ""
+    persona = FINISH_PERSONA.read_text()
+    assert "with restraint" in persona and "beat map" not in persona  # the default register is untouched
+    assert styles.Style(name="plain").editor_rules == [] and "## Editing rules" not in styles.pack_md(styles.Style(name="plain"))

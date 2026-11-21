@@ -1,0 +1,19 @@
+{
+ "name": "creator-energetic",
+ "description": "Creator-style register: every beat of the story gets a designed treatment and the picture never sits still for long. Built from the beat-driven test on the gold reel hubermanlab_xmEnK-WWlUY (docs/product/creative-fixes.md §e).",
+ "transitions": ["zoom", "blur", "dip_to_black", "whip"],
+ "graphic_kinds": ["keyword_card", "text_card", "counter", "callout", "lottie", "lower_third", "cta_card"],
+ "punch_in": "instant",
+ "punch_in_max_scale": 1.25,
+ "editor_rules": [
+  "Make a beat map before choosing anything: walk the read-back item by item and give each beat (hook, setup, point, turn, payoff) its treatment.",
+  "Hook (first item): the hook title, plus one kinetic hit on the hook's key word (a keyword_card, or an exposure_pulse or shake on the punchline word) with an SFX on it; cut to b-roll on the key word if a clip in the menu shows the hook's idea.",
+  "A setup that announces a list or a number ('three things', 'two reasons'): show the structure with a keyword_card or text_card naming the list.",
+  "Each point or list item opens with a new image: a numbered keyword_card in one consistent style ('1 · Enjoyment', '2 · Satisfaction'), and/or a full-frame b-roll of 1.2–2.5 s on its key noun when a clip in the menu shows that idea. Never the same treatment twice in a row in the same position.",
+  "Turn: mark the change with a transition into it (blur, dip_to_black or zoom), an effect or a riser/boom SFX, and a punch-in.",
+  "Payoff: the strongest emphasis of the reel: a keyword_card or text_card with the payoff phrase, an eased push-in, and a hold at the end.",
+  "No plain stretch: the picture changes (cut, punch-in, b-roll or graphic) at least every 3 s.",
+  "B-roll only when its description shows the line's idea: an unrelated cutaway is worse than none. Graphics never cover the face or repeat the caption word for word.",
+  "Use 4–8 graphics, one transition on each section change (into the list, the turn, the payoff), and 2–4 footage effects (hook, turn, payoff)."
+ ]
+}

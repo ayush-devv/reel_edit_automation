@@ -57,6 +57,9 @@ class Style(BaseModel):
     # pacing (story pass: guidance in the finish context, a warning at most — the finish plan cannot change the cut)
     max_pause_ms: int | None = None
     cuts_per_min: float | None = None
+    # editing rules the finish pass follows for this style (a register such as creator-energetic): short imperative
+    # lines, shown in the finish context where they replace the default restraint; guidance, never a lockable field
+    editor_rules: list[str] = Field(default_factory=list)
     locked: list[str] = Field(default_factory=list)
 
     @field_validator("name")
@@ -124,7 +127,7 @@ class Style(BaseModel):
 
 
 PACING = ("max_pause_ms", "cuts_per_min")  # the story pass's: guidance only, nothing a finish plan can break
-LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", *PACING))
+LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", "editor_rules", *PACING))
 
 
 # ------------------------------------------------------------------ storage
@@ -245,7 +248,8 @@ def pack_md(style: Style | None, brand=None) -> str:
     if style is None:
         return ""
     skip = brand_fixed(brand)
-    data = {k: v for k, v in style.model_dump(exclude_none=True).items() if k not in ("name", "description", "locked") and k not in skip}
+    data = {k: v for k, v in style.model_dump(exclude_none=True).items()
+            if k not in ("name", "description", "locked", "editor_rules") and k not in skip}
     if "caption_tokens" in data:
         data["caption_tokens"] = {k: v for k, v in data["caption_tokens"].items() if k not in skip_tokens(brand)}
     locked = [f for f in style.locked if f not in skip]
@@ -260,6 +264,9 @@ def pack_md(style: Style | None, brand=None) -> str:
               "per minute of reel; `graphic_styles` = the style each graphic kind uses; `punch_in` none | instant (ramp 0) | ramped; "
               "`max_pause_ms` / `cuts_per_min` = the pace the cut was made for (already set by the story pass).", "",
               "```json", json.dumps(data, indent=1, ensure_ascii=False), "```", ""]
+    if style.editor_rules:
+        lines += ["## Editing rules for this style (they replace the persona's default restraint)", "",
+                  *[f"- {r}" for r in style.editor_rules], ""]
     return "\n".join(lines)
 
 
