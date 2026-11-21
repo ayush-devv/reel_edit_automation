@@ -174,7 +174,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "- Holds (`holds`): freeze an item's last frame for 6–45 frames — lets a punchline land, or ends the reel on a clean frame (sound stops under it; music carries on).",
              "- Beat pulse (`beat_pulse` 0.02–0.06, needs music): a short zoom pulse on every downbeat — energetic/music-led reels only; 0 for calm or talky ones. "
              "The engine already starts the music so the most cuts land on beats.",
-             "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none.",
+             "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none; `gain_db` −30…−6, "
+             "`duck_db` 6…24 (extra dB under speech, a positive number).",
+             "- SFX anchors: `word` is the anchor word's index, and −1 when the anchor is `cut_after_item`.",
              "- Transitions: hard cut (default, nothing to add); `flash`, `zoom`, `whip`, `blur`, `dip_to_black`, `dip_to_white` (bright reset), `glitch` (RGB split + noise; tech/energy) — 2–15 frames, centred on the cut. Use rarely, on a real beat change.",
              "- Hook title: a short on-screen title over the opening line (≤ 7 words, ≤ 42 chars), or \"\" for none; style `card` or `behind` (behind the speaker's head — needs a clearly visible person).",
              "- Punch-ins: yes (scale 1.0–2.0, instant or ramped)." + punch_cap_note(inp),
