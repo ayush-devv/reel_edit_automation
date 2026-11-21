@@ -61,7 +61,7 @@ def search(query: str, *, n: int = 3, key: str | None = None, fetch=_get) -> lis
         f = pick_file(v)
         if f and 2 <= v.get("duration", 0) <= 30:
             out.append({"provider": "pexels", "id": v["id"], "url": f["link"], "w": f.get("width"), "h": f["height"], "duration": v["duration"],
-                        "page": v.get("url"), "author": (v.get("user") or {}).get("name")})
+                        "page": v.get("url"), "author": (v.get("user") or {}).get("name"), "meta": pexels_slug(v.get("url") or "")})
         if len(out) >= n:
             break
     return out
@@ -89,13 +89,52 @@ def search_pixabay(query: str, *, n: int = 3, key: str | None = None, fetch=_get
         f = pick_pixabay(v.get("videos"))
         if f and 2 <= v.get("duration", 0) <= 30:
             out.append({"provider": "pixabay", "id": v["id"], "url": f["url"], "w": f["width"], "h": f["height"], "duration": v["duration"],
-                        "page": v.get("pageURL"), "author": v.get("user")})
+                        "page": v.get("pageURL"), "author": v.get("user"), "meta": str(v.get("tags") or "")})
         if len(out) >= n:
             break
     return out
 
 
 SEARCH = {"pexels": search, "pixabay": search_pixabay}
+
+
+def pexels_slug(page_url: str) -> str:
+    """The words in a Pexels page URL (…/video/woman-running-on-a-beach-123456/): Pexels' own description of the clip."""
+    tail = page_url.rstrip("/").rsplit("/", 1)[-1]
+    return " ".join(w for w in tail.split("-") if not w.isdigit())
+
+
+STOP = {"a", "an", "the", "of", "on", "in", "at", "to", "and", "or", "with", "for", "by", "over", "under", "from", "into", "up", "down",
+        "is", "are", "its", "it", "his", "her", "their", "some", "one", "two", "late", "night", "day", "alone", "close", "shot"}
+
+
+def _stem(w: str) -> str:
+    w = w.lower().strip(".,;:!?\"'()")
+    for suf in ("ing", "es", "s"):
+        if len(w) > len(suf) + 2 and w.endswith(suf):
+            return w[: -len(suf)]
+    return w
+
+
+def relevance(query: str, meta: str) -> int | None:
+    """How many of the search's content words the provider's own metadata names (tags, URL slug); None = no
+    metadata to judge by. A candidate that names none of them is not what was searched for. This is only the cheap
+    first filter: a clip can name the words and still miss the idea (a campfire with nobody at it for "friends
+    laughing around campfire"); the describer's `fits_search`, judged on the frames, is the second (reel.broll)."""
+    words = {_stem(w) for w in query.replace(",", " ").split()} - {_stem(w) for w in STOP} - {""}
+    have = {_stem(w) for w in meta.replace(",", " ").split()} - {""}
+    if not have:
+        return None
+    return len(words & have)
+
+
+def choose(query: str, found: list[dict], k: int) -> list[dict]:
+    """The best k candidates for a search: those whose metadata names the most search words; unjudgeable ones (no
+    metadata) after them; ones whose metadata names none of the search words never."""
+    scored = [(relevance(query, r.get("meta", "")), n, r) for n, r in enumerate(found)]
+    keep = [x for x in scored if x[0] is None or x[0] > 0]
+    keep.sort(key=lambda x: (-(x[0] if x[0] is not None else 0.5), x[1]))
+    return [r for _s, _n, r in keep[:k]]
 
 
 PREF_KEY = {"pexels": "pexels_key", "pixabay": "pixabay_key"}  # fields in Studio's settings file
@@ -120,16 +159,18 @@ def available_keys(keys: dict[str, str | None] | None = None) -> dict[str, str]:
     return {p: k for p in ORDER if (k := (keys.get(p) or "").strip())}
 
 
-MAX_PER_QUERY = 2
-MAX_CLIPS = 6
+MAX_PER_QUERY = 2  # downloaded per search …
+CANDIDATES = 10  # … out of this many results, judged by the provider's own tags first
+MAX_QUERIES = 8
+MAX_CLIPS = 10
 SCOUT = Path(__file__).parent / "personas" / "stock_scout.md"
-SCOUT_PROMPT = ("Read tables/summary.md and brief.json (if it exists) in this folder. Write the stock b-roll searches "
-                "that would give the editor useful cutaways for this talk.")
+SCOUT_PROMPT = ("Read tables/script.md (the transcript), then tables/summary.md and brief.json (if it exists) in this folder. "
+                "Write the stock b-roll searches that would give each beat of this talk a picture.")
 
 
 def scout_schema() -> dict:
     return {"type": "object", "additionalProperties": False, "required": ["queries"],
-            "properties": {"queries": {"type": "array", "minItems": 1, "maxItems": 5, "items": {
+            "properties": {"queries": {"type": "array", "minItems": 1, "maxItems": MAX_QUERIES, "items": {
                 "type": "object", "additionalProperties": False, "required": ["query", "moment"],
                 "properties": {"query": {"type": "string", "maxLength": 60}, "moment": {"type": "string", "maxLength": 160}}}}}}
 
@@ -148,7 +189,7 @@ def fetch_for_project(ws_root: Path, out: Path, caller, *, key: str | None = Non
         return {**status, "status": "skipped", "reason": "no stock key: add a Pixabay (or Pexels) API key in Studio → Settings"}
     try:
         res = caller(SCOUT_PROMPT, scout_schema(), cwd=ws_root, persona_file=SCOUT, effort="low", log_file=log_file, label="stock_scout")
-        queries = [q for q in (res.data or {}).get("queries", []) if str(q.get("query", "")).strip()][:5]
+        queries = [q for q in (res.data or {}).get("queries", []) if str(q.get("query", "")).strip()][:MAX_QUERIES]
     except Exception as exc:  # noqa: BLE001 — the scout is optional; the edit must not fail on it
         return {**status, "status": "failed", "reason": f"couldn't write searches: {str(exc)[:200]}"}
     seen: set = set()
@@ -159,9 +200,10 @@ def fetch_for_project(ws_root: Path, out: Path, caller, *, key: str | None = Non
             break
         for provider, k in have.items():  # first provider with results wins for this query
             try:
-                found = [r for r in SEARCH[provider](query, n=MAX_PER_QUERY + 2, key=k, fetch=fetch) if (provider, r["id"]) not in seen]
-                picked = found[:MAX_PER_QUERY][: MAX_CLIPS - len(status["clips"])]
-                for path in download(picked, out, query, key=k, fetch=fetch):
+                found = [r for r in SEARCH[provider](query, n=CANDIDATES, key=k, fetch=fetch) if (provider, r["id"]) not in seen]
+                picked = choose(query, found, MAX_PER_QUERY)[: MAX_CLIPS - len(status["clips"])]
+                status["rejected"] = status.get("rejected", 0) + sum(1 for r in found if relevance(query, r.get("meta", "")) == 0)
+                for path in download(picked, out, query, key=k, fetch=fetch, moment=q.get("moment", "")):
                     status["clips"].append(path.name)
                 seen.update((provider, r["id"]) for r in picked)
                 if picked:
@@ -173,7 +215,7 @@ def fetch_for_project(ws_root: Path, out: Path, caller, *, key: str | None = Non
     return status
 
 
-def download(results: list[dict], folder: Path, query: str, *, key: str | None = None, fetch=_get) -> list[Path]:
+def download(results: list[dict], folder: Path, query: str, *, key: str | None = None, fetch=_get, moment: str = "") -> list[Path]:
     folder.mkdir(parents=True, exist_ok=True)
     paths = []
     for r in results:
@@ -184,7 +226,8 @@ def download(results: list[dict], folder: Path, query: str, *, key: str | None =
             dst.write_bytes(fetch(r["url"], (key or os.environ.get("PEXELS_API_KEY", "")) if provider == "pexels" else ""))
         source, licence = SOURCE[provider]
         # provenance for the licence manifest (reel.licences): which licence, where from, when, which bytes
-        meta = {"source": source, "license": licence, "licence_id": LICENCE_ID[provider], "query": query, "page": r["page"],
+        meta = {"source": source, "license": licence, "licence_id": LICENCE_ID[provider], "query": query, "moment": moment,
+                "tags": r.get("meta", ""), "page": r["page"],
                 "source_url": r["page"], "author": r["author"], "sha256": hashlib.sha256(dst.read_bytes()).hexdigest(),
                 "downloaded_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
         dst.with_suffix(".json").write_text(json.dumps(meta, indent=1))

@@ -233,3 +233,35 @@ def test_stock_search_picks_portrait_renditions_and_writes_licence(tmp_path):
     (path,) = stock.download(res, tmp_path / "stock", "coins jar", key="k", fetch=fetch)
     side = _json.loads(path.with_suffix(".json").read_text())
     assert path.read_bytes() == b"MP4DATA" and side["source"] == "Pexels" and "no attribution" in side["license"]
+
+
+def test_stock_clips_that_miss_their_search_leave_the_menu(tmp_path):
+    """The describer is told what each stock clip was searched for and judges it on the frames (`fits_search`); a miss
+    stays in the index for the record but never reaches the Editor's menu. Client clips have no search and always stay."""
+    ws = Workspace.create(tmp_path / "p")
+    clips = [{"id": "b_fire", "name": "pixabay_1.mp4", "duration_ms": 9000, "sheet": "broll/sheets/b_fire/sheet_000.jpg",
+              "searched_for": "friends laughing around campfire", "moment": "enjoyment, satisfaction, and meaning"},
+             {"id": "b_jar", "name": "jar.mp4", "duration_ms": 4000, "sheet": "broll/sheets/b_jar/sheet_000.jpg"}]
+    seen = {}
+
+    def fake(prompt, schema, **kw):
+        seen["schema"] = schema
+        return CallResult(data={"clips": [
+            {"id": "b_fire", "description": "small campfire burning in darkness, nobody around", "subjects": ["fire"], "shot": "wide",
+             "motion": "static", "mood": "calm", "best_at": "middle", "fits_search": False},
+            {"id": "b_jar", "description": "coins into a jar", "subjects": ["jar"], "shot": "close", "motion": "static", "mood": "calm",
+             "best_at": "middle", "fits_search": True}]}, session_id="s", num_turns=1, cost_usd=0.0, usage={}, duration_s=0.0)
+
+    got = broll.describe(ws, clips, fake)
+    table = ws.path("broll", "describe.md").read_text()
+    assert '"friends laughing around campfire" for the line "enjoyment, satisfaction, and meaning"' in table and "| — |" in table
+    item = seen["schema"]["$defs"]["BrollDescription"]
+    assert "fits_search" in item["required"]  # Claude must answer it
+    pool = {c["id"]: {**c, **got[c["id"]].model_dump(exclude={"id"})} for c in clips}
+    assert set(broll.usable(pool)) == {"b_jar"}
+    assert set(broll.usable({"old": {"description": "indexed before the field existed"}})) == {"old"}
+    import inspect
+
+    from reel import decide
+
+    assert "usable(" in inspect.getsource(decide.finish_pack)  # the finish menu is built from usable clips only

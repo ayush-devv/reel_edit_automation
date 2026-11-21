@@ -202,6 +202,32 @@ def matches(shown: Num, spoken: Num) -> bool:
     return spoken.step < shown.step and abs(shown.value - spoken.value) <= shown.step / 2
 
 
+_MARKER = re.compile(r"\s*(?:(step|part|no\.?|tip|rule|reason)\s*)?(#?)(\d{1,2})(?:\s*/\s*(\d{1,2}))?(\s*)", re.I)
+_SEP = re.compile(r"(?:[·•:)|\-–—]|\.(?!\d))\s*")
+
+
+def strip_list_marker(text: str) -> str:
+    """A card's text without a leading list marker: the position in a list the reel itself shows, not a claim the
+    speaker must say. Markers: "1 · Enjoyment", "1. Enjoyment", "1) …", "#3 Meaning", "Step 2: …", "2/3 Satisfaction".
+    Not markers (still checked): "1.5 million", "33% lean mass", "3 ingredients", "2/3 of people" (a fraction).
+    Numbers after the marker are still claims."""
+    m = _MARKER.match(text)
+    if not m:
+        return text
+    word, hashmark, _n, of, space = m.groups()
+    rest = text[m.end():]
+    if of and int(of) < int(_n):
+        return text
+    sep = _SEP.match(rest)
+    if sep and not of:
+        return rest[sep.end():]
+    if of and (sep or rest[:1].isupper()):
+        return rest[sep.end():] if sep else rest
+    if (hashmark or word) and space and rest:
+        return rest
+    return text
+
+
 def counter_text(text: str, value: float) -> str:
     """What a counter shows when it lands: its text with {n} filled in."""
     v = Decimal(str(value))

@@ -58,6 +58,23 @@ class ClipInfo:
     id: str
     uri: str  # mezzanine path relative to the workspace
     duration_us: int
+    width: int = 0  # source picture size (0 = unknown: no punch-in cap)
+    height: int = 0
+    bpp: float = 0.0  # source bits per pixel per frame (0 = unknown); low = a heavily compressed copy
+
+
+MAX_UPSCALE = 1.5  # a punch-in never enlarges the source's own pixels more than this, crop to the output included
+
+
+def punch_cap(clip: ClipInfo | None, width: int, height: int) -> float | None:
+    """The largest punch-in scale this source takes (docs/product/creative-fixes.md §f): the vertical crop of a 1440p
+    landscape copy is already a 1.33× upscale, so a 1.25 punch-in magnified its compression blocks 1.67×. None = no cap
+    (size unknown, or the cap is above the validator's 2.0)."""
+    if not clip or not clip.width or not clip.height:
+        return None
+    cover = max(width / clip.width, height / clip.height)
+    cap = round(max(1.0, MAX_UPSCALE / cover), 3)
+    return cap if cap < 2.0 else None
 
 
 class CompileError(ValueError):
@@ -222,6 +239,30 @@ def snap_cut_edges(spans: list[tuple], words: WordTable, clips: dict[str, ClipIn
             out_f = tb.us_to_frame(t2, fps)
         spans[j] = (it, n, in_f, out_f, w0, w1)
     return spans
+
+
+BROLL_SNAP_F = 6  # a full-frame b-roll edge this close to a picture cut lands on it (else the speaker flashes)
+
+
+def snap_broll_edges(spans: list[tuple[int, int]], full: list[int], cuts: list[int], frames_of: dict[int, int]) -> list[tuple[int, int]]:
+    """Level-1 auto-fix (docs/product/creative-fixes.md §c): a full-frame b-roll that ends ≤ BROLL_SNAP_F frames before
+    a base cut, or before the next full-frame b-roll, runs on to it; one that starts ≤ BROLL_SNAP_F frames after a base
+    cut starts on the cut. Otherwise those few frames show the speaker between the b-roll and the cut, which reads as a
+    flash (gold reel xmEnK: 4 frames, a Reviewer major). An edge moves only when the clip's own footage covers the
+    longer span. `spans` are (start, end) output frames per b-roll; `full` the indexes that replace the picture."""
+    out = list(spans)
+    for k in full:
+        s, e = out[k]
+        room = frames_of.get(k, 0)  # 0 = footage length unknown: no limit
+        cut_before = max((c for c in cuts if s - BROLL_SNAP_F <= c < s), default=None)
+        if cut_before is not None and (not room or e - cut_before <= room):
+            s = cut_before
+        others = [out[j][0] for j in full if j != k]
+        ahead = min((c for c in cuts + others if e < c <= e + BROLL_SNAP_F), default=None)
+        if ahead is not None and (not room or ahead - s <= room):
+            e = ahead
+        out[k] = (s, e)
+    return out
 
 
 # ------------------------------------------------------------------ J and L cuts (priorities-design §5)
@@ -837,17 +878,19 @@ def compile_timeline(
                 continue
             if ps or carried != 1.0:
                 clip.scale.append(Keyframe(f=0, v=carried, ease=Ease.hold))
+            cap = punch_cap(clips.get(clip.asset), width, height)
             for p in ps:
+                scale = min(p.scale, cap) if cap else p.scale  # within what the source's pixels allow
                 k = word_out_frame(by[p.at_word], p.item) - clip.at_f
                 if clip.scale and clip.scale[-1].f > k:  # the previous ramp is still running: stop it where it is now
                     a, b = clip.scale[-2], clip.scale[-1]
                     t = (k - a.f) / max(1, b.f - a.f)
                     clip.scale[-1] = Keyframe(f=k, v=round(a.v + (b.v - a.v) * _ease_value(b.ease, t), 4), ease=b.ease)
                 if p.ramp_frames == 0:
-                    clip.scale.append(Keyframe(f=k, v=p.scale, ease=Ease.hold))
+                    clip.scale.append(Keyframe(f=k, v=scale, ease=Ease.hold))
                 else:
                     clip.scale.append(Keyframe(f=k, v=clip.scale[-1].v, ease=p.ease))
-                    clip.scale.append(Keyframe(f=min(k + p.ramp_frames, clip.dur_f), v=p.scale, ease=p.ease))
+                    clip.scale.append(Keyframe(f=min(k + p.ramp_frames, clip.dur_f), v=scale, ease=p.ease))
             if clip.scale:
                 carried = clip.scale[-1].v
 
@@ -941,12 +984,15 @@ def compile_timeline(
 
     # ---- b-roll: `full` replaces the base picture (ffmpeg), `pip` is a card in the overlay (Remotion)
     pips = []
-    for b in finish.broll:
-        from reel.broll import best_src_in_us
+    from reel.broll import best_src_in_us
 
+    spans = [(word_out_frame(by[b.from_word], b.item), word_out_frame(by[b.to_word], b.item, end=True)) for b in finish.broll]
+    spans = [(s, max(s + 1, e)) for s, e in spans]
+    full = [k for k, b in enumerate(finish.broll) if b.mode != "pip"]
+    spans = snap_broll_edges(spans, full, [v.at_f for v in video if v.id.startswith("v_") and v.at_f > 0],
+                             {k: tb.us_to_frame(int(idx.broll[finish.broll[k].asset].get("duration_ms", 0)) * 1000, fps, mode="floor") for k in full})
+    for b, (start, end) in zip(finish.broll, spans):
         meta = idx.broll[b.asset]
-        start = word_out_frame(by[b.from_word], b.item)
-        end = max(start + 1, word_out_frame(by[b.to_word], b.item, end=True))
         src_in = best_src_in_us(meta, tb.frame_to_us(end - start, fps))
         if b.mode == "pip":
             pips.append(PipEvent(id=b.id, uri=meta.get("file", ""), start_f=start, end_f=end, src_in_us=src_in))

@@ -154,6 +154,14 @@ def _library(name: str, items: dict[str, dict], fields: tuple[str, ...]) -> list
     return [f"## {name}", "", *(f"- `{k}` " + ", ".join(f"{f}={v[f]}" for f in fields if f in v) for k, v in items.items()), ""]
 
 
+def punch_cap_note(inp: Inputs) -> str:
+    """The punch-in limit this footage allows (compile.punch_cap), so the Editor plans within it; "" when none."""
+    from reel.compile import punch_cap
+
+    caps = [c for c in (punch_cap(ci, 1080, 1920) for ci in inp.clips.values()) if c]
+    return f" This footage allows at most {min(caps):.2f}: the engine caps larger punch-ins (the source has too few pixels)." if caps else ""
+
+
 def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     lines = ["# What the renderer can do in this build", "",
              "- Colour: pick a look + strength (0.3–0.6 typical; `none` keeps the corrected footage).",
@@ -164,7 +172,7 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
              "- Music: bed from the library (starts on a beat at the first cut, ducked under speech), or none.",
              "- Transitions: hard cut (default, nothing to add); `flash`, `zoom`, `whip`, `blur`, `dip_to_black`, `dip_to_white` (bright reset), `glitch` (RGB split + noise; tech/energy) — 2–15 frames, centred on the cut. Use rarely, on a real beat change.",
              "- Hook title: a short on-screen title over the opening line (≤ 7 words, ≤ 42 chars), or \"\" for none; style `card` or `behind` (behind the speaker's head — needs a clearly visible person).",
-             "- Punch-ins: yes (scale 1.0–2.0, instant or ramped).",
+             "- Punch-ins: yes (scale 1.0–2.0, instant or ramped)." + punch_cap_note(inp),
              "- Split screen (`layouts`: {item, layout: `stack`, reason}; default none): the two people of a wide two-shot one above the other, each framed on "
              "their own face (left person on top) — reactions, debates, host–guest exchanges where both faces matter. Only for items whose shot shows both "
              "people the whole time (validated against the face data); never for single-speaker items; no punch-ins or zoom transitions on a stacked item. "
@@ -229,7 +237,9 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     lines.append("")
     lines += ["## B-roll (cutaways over the voice; `full` replaces the picture, `pip` = picture-in-picture card). "
               "Ranked by how well each clip's description matches your kept lines; “suits” names the lines it fits best.", ""]
-    broll = _allowed(inp.idx, inp.idx.broll)
+    from reel.broll import usable
+
+    broll = usable(_allowed(inp.idx, inp.idx.broll))  # stock clips whose frames miss their search are left out
     if not broll:
         lines += ["Empty — use none.", ""]
     from reel import asset_search
@@ -239,7 +249,8 @@ def finish_pack(inp: Inputs, story: StoryPlan) -> str:
     kept = [(it.id, " ".join(by[i].text for i in range(it.word_start, it.word_end + 1) if i in by)) for it in story.items]
     for r in asset_search.rank_broll(broll, kept, batch_used=batch_broll(inp.ws)):
         b = broll[r["id"]]
-        notes = ([f"suits {', '.join(r['for'])}"] if r["for"] else []) + ([f"near-duplicate of `{r['same_as']}`: use one, not both"] if r["same_as"] else []) \
+        notes = ([f"searched for the line “{b['moment']}”"] if b.get("moment") else []) \
+            + ([f"suits {', '.join(r['for'])}"] if r["for"] else []) + ([f"near-duplicate of `{r['same_as']}`: use one, not both"] if r["same_as"] else []) \
             + (["already used in a sibling reel from this recording"] if r["batch_used"] else [])
         lines.append(f"- `{r['id']}` {b.get('duration_ms', 0) / 1000:.1f} s · {b.get('shot', '?')}, {b.get('motion', '?')}, {b.get('mood', '')} — "
                      f"{b.get('description', b.get('name', ''))} ({b.get('source', 'library')})" + (f" — {'; '.join(notes)}" if notes else ""))
