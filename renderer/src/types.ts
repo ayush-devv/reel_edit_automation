@@ -33,6 +33,7 @@ export type OverlayProps = {
   faces: FaceSpan[];
   safe: { top: number; bottom: number; right: number; left: number }; // px
   layer?: string; // "front" (default): everything over the picture · "behind": only titles that go behind the person
+  caption_top?: number; // px; set by Graphics for a graphic on a split screen (never by the engine): graphics end above it
 };
 
 export const EMPTY: OverlayProps = {

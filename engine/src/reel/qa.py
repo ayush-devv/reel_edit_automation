@@ -318,6 +318,13 @@ def face_cut(tl: Timeline, faces_props: list[dict]) -> GateResult:
 
 MASK_PAD = 30
 CAPTION_TOP = 0.58  # Graphics.tsx captionTop: graphics are placed above this share of the height
+SEAM_CAPTION_CLEAR = 140  # split screen (Graphics.tsx): graphics end this many px above the seam, where the captions are
+
+
+def _caption_top(faces: list[dict], f: int, H: float) -> float:
+    """Graphics.tsx captionTop for a graphic starting at frame f: above the seam captions on a split screen."""
+    s = _span_at(faces, f)
+    return s.get("seam_y", 0.5) * H - SEAM_CAPTION_CLEAR if s and s.get("layout") == "stack" else CAPTION_TOP * H
 
 
 def _span_at(faces: list[dict], f: int) -> dict | None:
@@ -336,10 +343,10 @@ def _clear_of(top: float, h: float, boxes: list[dict], H: float, direction: int,
     return min(max(t, min_top), max_bottom - h)
 
 
-def _place_clear(top: float, h: float, face: dict | None, tl: Timeline, safe: dict) -> float:
+def _place_clear(top: float, h: float, face: dict | None, tl: Timeline, safe: dict, caption_top: float | None = None) -> float:
     """Graphics.tsx placeClear: keep a block off the face and above the caption band."""
     H = tl.height
-    min_top, max_top = safe["top"], CAPTION_TOP * H - h - 16
+    min_top, max_top = safe["top"], (CAPTION_TOP * H if caption_top is None else caption_top) - h - 16
     t = min(max(top, min_top), max_top)
     if not face:
         return t
@@ -359,6 +366,7 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
     st, sl, sr = safe["top"], safe["left"], safe["right"]
     safe_w = W - sl - sr
     face = (_span_at(faces, g.start_f) or {}).get("box")
+    ct = _caption_top(faces, g.start_f, H)
     k = g.kind
     if k == "progress_bar":
         return [(0, 0, W, 40)]
@@ -376,24 +384,24 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
             left = right + size * 0.2 if right + size * 0.2 + size <= W - sr else face["x"] * W - size * 1.2
             top = max(st, face["y"] * H - size * 0.3)
         else:
-            top = _place_clear(top, size, face, tl, safe)
+            top = _place_clear(top, size, face, tl, safe, ct)
         left = min(max(left, sl), W - sr - size)
-        top = min(max(top, st), CAPTION_TOP * H - size)
+        top = min(max(top, st), ct - size)
         return [(left - 60, top - 60, left + size + 60, top + size + 60)]  # float ±12, back-out overshoot, shadow
     if k == "keyword_card":
         words = g.text.split()
         size = _js_round(min(124, (safe_w - 40) / (max(1, len(g.text)) * 0.68 + len(words) * 0.24 + 0.6)))
-        top = _place_clear(0.46 * H if g.position == "center" else st + 90, size * 1.25, face, tl, safe)
+        top = _place_clear(0.46 * H if g.position == "center" else st + 90, size * 1.25, face, tl, safe, ct)
         return [(0, top - 40 - P, W, top + size * 1.05 * 1.6 + P)]  # words rise from 60 % below, exit 40 px up
     if k == "lower_third":
         role = len(re.split(r"\s+[·|—–-]\s+", g.text)) > 1
-        top = _place_clear(st + 40, 130 if role else 90, face, tl, safe)
+        top = _place_clear(st + 40, 130 if role else 90, face, tl, safe, ct)
         return [(sl + 20 - P, top - P, W - sr + P, top + 160 + P)]
     if k == "counter":
         pre, _, post = g.text.partition("{n}")
         chars = len(pre) + len(post) + len(str(int(abs(g.value))))  # fewest characters → the largest size it can take
         size = _js_round(min(150, (safe_w - 20) / max(1, chars * 0.66)))
-        top = _place_clear(0.46 * H if g.position == "center" else st + 80, size * 1.2, face, tl, safe)
+        top = _place_clear(0.46 * H if g.position == "center" else st + 80, size * 1.2, face, tl, safe, ct)
         return [(0, top - 0.15 * size - P, W, top + size * 1.35 + P)]  # pops 0.6 → ~1.1× around its centre
     if k == "cta_card":  # style=card counts as full-screen (skip_windows); the pill slams in from 2.2× around its centre
         hc = 58 * 1.2 * 2 + 36
@@ -416,7 +424,7 @@ def _graphic_rects(g, tl: Timeline, faces: list[dict], safe: dict) -> list[tuple
             xs, ys = (min(sx, ex) - 46, max(sx, (sx + ex) / 2 + 60, ex)), (min(sy, ey) - 46, max(sy, ey) + 46)
         rects = [(xs[0] - 40, ys[0] - 40, xs[1] + 40, ys[1] + 40)]  # stroke 11, drop shadow, −3° tilt
         if g.text:
-            label_top = min(cy + ry + 30, CAPTION_TOP * H - 70)
+            label_top = min(cy + ry + 30, ct - 70)
             lw = len(g.text) * 48 * 0.62 + 36
             rects.append((W / 2 - lw / 2 - P, label_top - 10, W / 2 + lw / 2 + P, label_top + 80))
         return rects
