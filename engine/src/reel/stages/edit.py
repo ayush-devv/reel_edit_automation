@@ -523,7 +523,10 @@ RENDER = Stage(name="render", input_hash=_render_hash,
 
 
 def _overlay_hash(ctx: StageContext) -> str:
-    return hash_inputs({"timeline": part(_timeline(ctx), REMOTION_FIELDS), "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) else None,
+    # split screens move the face spans and the caption line: their clips join the hash (absent when nothing is stacked)
+    stacked = {c.id: c.layout for c in _timeline(ctx).video if c.layout}
+    return hash_inputs({**({"layouts": stacked} if stacked else {}),
+                        "timeline": part(_timeline(ctx), REMOTION_FIELDS), "base": _fp(ctx, "render/base.mov") if _behind(_timeline(ctx)) else None,
                         "scenes": _fp(ctx, "perception/scenes.json"), "code": _code_fp("overlay", "framing", "render"), "faces": _fp(ctx, "perception/faces.json"),
                         "ocr": _fp(ctx, "perception/ocr.json"), "speakers": _fp(ctx, "perception/speakers.json"),
                         "renderer": overlay.renderer_fingerprint(), "v": VERSION})
