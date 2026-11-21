@@ -120,13 +120,21 @@ def match(short: list[tuple[str, float]], episode: list[tuple[str, float]]) -> t
     return len(covered) / max(1, len(sw)), s, e
 
 
-def download(url: str, out: Path, section: tuple[float, float] | None = None) -> None:
+def format_opts(lang: str | None = None) -> dict:
+    """yt-dlp format choice. Picture: the best YouTube has, up to 4K, highest bitrate first (the old `[ext=mp4]`,
+    height <= 1920 filter picked a 1.2 Mbps AV1 1440p stream where a 4K VP9 one at 7-18 Mbps existed:
+    docs/product/claude-motion-and-sound.md §3.6). Sound: the ORIGINAL audio track. Many episodes carry auto-dubbed
+    tracks too, and `ba` alone takes the highest-bitrate one: P0 trial reel 3 came down with Indonesian dubbed audio.
+    `lang` first in the sort ranks the original track first (yt-dlp's language_preference), and the reel's language,
+    when known, is asked for by name."""
+    audio = f"ba[language^={lang}]" if lang else "ba"
+    sel = f"bv*[height<=2160]+{audio}/bv*[height<=2160]+ba/b" if lang else "bv*[height<=2160]+ba/b"
+    return {"format": sel, "format_sort": ["lang", "res:2160", "tbr"]}
+
+
+def download(url: str, out: Path, section: tuple[float, float] | None = None, lang: str | None = None) -> None:
     out.parent.mkdir(parents=True, exist_ok=True)
-    # The best picture YouTube has, up to 4K, highest bitrate first. The old filter (`[ext=mp4]`, height <= 1920) picked
-    # a 1.2 Mbps AV1 1440p stream where a 4K VP9 one at 7-18 Mbps existed: the gold reels then lost to the pro edit on
-    # picture quality alone (docs/product/claude-motion-and-sound.md §3.6).
-    opts = {"format": "bv*[height<=2160]+ba/b", "format_sort": ["res:2160", "tbr"], "merge_output_format": "mp4",
-            "outtmpl": str(out.with_suffix(".%(ext)s"))}
+    opts = {**format_opts(lang), "merge_output_format": "mp4", "outtmpl": str(out.with_suffix(".%(ext)s"))}
     if section:
         opts["download_ranges"] = yt_dlp.utils.download_range_func(None, [section])
         opts["force_keyframes_at_cuts"] = True
@@ -180,8 +188,8 @@ def main() -> None:
         if (d / "final.mp4").exists():
             made += 1
             continue
-        download(f"https://www.youtube.com/shorts/{sh['id']}", d / "final.mp4")
-        download(f"https://www.youtube.com/watch?v={ep['id']}", d / "raw" / "raw.mp4", (lo, hi))
+        download(f"https://www.youtube.com/shorts/{sh['id']}", d / "final.mp4", lang=a.lang)
+        download(f"https://www.youtube.com/watch?v={ep['id']}", d / "raw" / "raw.mp4", (lo, hi), lang=a.lang)
         short_dur = sc[-1][1] - sc[0][1] + 2
         (d / "brief.json").write_text(json.dumps({
             "project": gid, "language": "hinglish" if a.lang == "hi" else "en", "genre_hint": a.genre,
