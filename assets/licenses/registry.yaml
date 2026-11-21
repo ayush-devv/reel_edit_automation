@@ -168,6 +168,7 @@ licences:
 # Packs: a source name (the asset's `source`) → its licence and the licence file shipped inside the pack.
 sources:
   "reel procedural": {licence: owned}
+  "reel synth": {licence: owned}  # reel.sfx_synth mood palettes, assets/sfx/synth (`reel assets synth`)
   "Kenney UI Audio": {licence: cc0-1.0, notice: kenney-ui-audio.txt}
   "Kenney Interface Sounds": {licence: cc0-1.0, notice: kenney-interface-sounds.txt}
   "Kenney Digital Audio": {licence: cc0-1.0, notice: kenney-digital-audio.txt}

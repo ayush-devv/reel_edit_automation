@@ -146,6 +146,28 @@ def fetch_procedural(root: Path) -> list[dict]:
     return _annotate(entries, prov)
 
 
+def fetch_synth(root: Path) -> list[dict]:
+    """The mood-tagged pack (reel.sfx_synth) → assets/sfx/synth/<mood>/, indexed with `mood`, `role` and
+    `mood:<m>` / `role:<r>` tags (notes also `pitch:<n>`)."""
+    import numpy as np
+
+    from reel import sfx_synth
+
+    folder = root / "sfx" / "synth"
+    sfx_synth.render_all(folder)
+    by_rel = {s.rel: s for s in sfx_synth.sounds()}
+    gen = f"reel.sfx_synth v{sfx_synth.VERSION} · numpy {np.__version__}"
+    out = []
+    for e in library.index_sfx(folder, source=sfx_synth.SOURCE, license_="owned", rel_to=root):
+        s = by_rel[PurePosixPath(e["file"]).relative_to("sfx/synth").as_posix()]
+        if e["category"] != s.category:  # the file name decides the category; a renamed role must not drift silently
+            raise RuntimeError(f"{s.rel} indexed as {e['category']}, expected {s.category}")
+        meta = {"mood": s.mood, "role": s.role, "tags": s.tags, "use_for": sfx_synth.ROLE_USE[s.role],
+                **({"pitch": s.pitch[0], "pitch_hz": s.pitch[1]} if s.pitch else {})}
+        out.append({**e, **provenance(root / e["file"], source=sfx_synth.SOURCE, licence="owned", generator=gen, recipe=s.name), **meta})
+    return out
+
+
 def fetch_lottie_pack(root: Path) -> list[str]:
     """Our own Lottie starter pack (reel.lottie_pack): owned, recolourable; indexed into assets/lottie/index.json."""
     from reel import lottie, lottie_pack
@@ -435,7 +457,24 @@ PROCEDURAL_NOTE = """Procedural SFX (assets/sfx/procedural/) — owned, no licen
 
 Synthesised by reel.procedural_sfx with ffmpeg lavfi (seeded noise, tone/envelope expressions,
 filters); `reel assets fetch` re-creates byte-identical files on the same ffmpeg build.
+
+Mood palettes (assets/sfx/synth/<mood>/) — owned, no licence, no attribution.
+
+Synthesised by reel.sfx_synth with numpy (seeded noise, tones, envelopes, filters);
+`reel assets synth` (or `reel assets fetch`) re-creates byte-identical files on the same numpy build.
 """
+
+
+def synth(root: Path = assets_mod.ASSETS_DIR) -> dict:
+    """`reel assets synth`: (re)generate the mood-tagged pack and its index entries only (offline, a second or so)."""
+    from reel import sfx_synth
+
+    entries = fetch_synth(root)
+    problems = keep_dates("sfx", entries, root)
+    library.write_index("sfx", entries, replace=True, root=root)
+    _write_note(root, "procedural-owned.txt", PROCEDURAL_NOTE)
+    return {"sfx_new": len(entries), "by_mood_role": dict(sorted(Counter((e["mood"], e["role"]) for e in entries).items())),
+            "folder": str(root / "sfx" / "synth"), "source": sfx_synth.SOURCE, "problems": problems}
 
 SONNISS_NOTE = f"""Sonniss GDC game-audio bundles (assets/sfx/sonniss/) — fetched only with --include-sonniss.
 
@@ -466,6 +505,7 @@ def fetch(root: Path = assets_mod.ASSETS_DIR, *, procedural: bool = True, kenney
     tracks: list[dict] = []
     if procedural:
         sfx += fetch_procedural(root)
+        sfx += fetch_synth(root)
         _write_note(root, "procedural-owned.txt", PROCEDURAL_NOTE)
     if kenney:
         got, why = fetch_kenney(root, get=get)
