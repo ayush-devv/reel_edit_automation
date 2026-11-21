@@ -84,6 +84,16 @@ def test_validator_rejects_over_the_shoulder_and_missing_face_data():
     assert [i.code for i in validate_layout_faces(_finish(layouts=_stack()), _story(), _words(), None)] == ["stack_no_face_data"]
 
 
+def test_finish_context_names_the_items_that_qualify(tmp_path):
+    from reel.validate import stackable_items
+    from reel.workspace import Workspace, atomic_write_json
+
+    ws = Workspace.create(tmp_path / "ws")
+    assert stackable_items(ws, _story(), _words()) == []  # no face data: nothing qualifies
+    atomic_write_json(ws.path("perception", "faces.json"), _faces(lambda k: [LEFT, RIGHT] if k * 250_000 >= 2_800_000 else [LEFT]))
+    assert stackable_items(ws, _story(), _words()) == ["k02"]  # k01 (0.5–2.6 s) is a single; k02 a two-shot
+
+
 def test_structural_rules_no_zoom_on_a_stack():
     fin = _finish(layouts=_stack() + [Layout(item="k09", layout="stack", reason="r")],
                   punch_ins=[PunchIn(id="p1", item="k02", at_word=6, scale=1.2, ramp_frames=0, ease=Ease.hold, reason="r")],
@@ -243,6 +253,47 @@ def test_overlay_caption_sits_on_the_seam_only_in_stack_spans(tmp_path):
 
     assert abs(centre(0.8) - 960) < 20  # on the seam
     assert abs(centre(2.4) - 0.64 * 1920) < 40  # the reel's one fixed line elsewhere
+
+
+SEAM_FACES = [{"start_f": 0, "end_f": 80, "box": {"x": 0.3, "y": 0.13, "w": 0.4, "h": 0.15}, "text": [], "layout": "stack",
+               "boxes": [{"x": 0.3, "y": 0.13, "w": 0.4, "h": 0.15}, {"x": 0.3, "y": 0.63, "w": 0.4, "h": 0.15}], "seam_y": 0.5}]
+
+
+def _graphic(kind, position):
+    return {"id": "g1", "kind": kind, "start_f": 0, "end_f": 80, "text": "Big idea" if kind == "keyword_card" else "{n}%", "emoji": "",
+            "value": 42, "style": "", "position": position, "x": -1, "y": -1, "accent": "#FFD400", "uri": ""}
+
+
+def test_qa_mirror_keeps_graphics_above_the_seam_captions():
+    from reel import qa
+
+    tl = _tl(dur_f=80)
+    for kind in ("keyword_card", "counter"):
+        g = type("G", (), _graphic(kind, "center"))
+        stacked = qa._graphic_rects(g, tl, SEAM_FACES, overlay.SAFE)
+        plain = qa._graphic_rects(g, tl, [{k: v for k, v in SEAM_FACES[0].items() if k not in ("layout", "boxes", "seam_y")}], overlay.SAFE)
+        # the mask follows Graphics.tsx: the block is placed above the seam captions (the rect adds animation padding)
+        assert stacked[0][1] < plain[0][1] and stacked[0][1] <= 0.5 * 1920 - qa.SEAM_CAPTION_CLEAR - 16 - 40
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not overlay.available(), reason="needs pinned ffmpeg + renderer/node_modules")
+def test_graphics_on_a_split_screen_stay_above_the_seam_captions(tmp_path):
+    base = {"fps": 25.0, "width": 1080, "height": 1920, "duration_f": 80, "titles": [], "flashes": [], "pips": [], "faces": SEAM_FACES,
+            "safe": overlay.SAFE}
+    words = [{"i": 0, "text": "HELLO", "start_f": 0, "end_f": 40, "emph": False}, {"i": 1, "text": "THERE", "start_f": 40, "end_f": 80, "emph": False}]
+    caps = {"family": "bold_pop", "tokens": {}, "script": "latin", "timing": "word", "pages": [{"start_f": 0, "end_f": 80, "words": words}]}
+
+    def rows(props, name):
+        mov = tmp_path / f"{name}.mov"
+        overlay.render_overlay(props, mov, frames=(40, 40))
+        raw = tools.run([str(render.ffmpeg_path()), "-v", "error", "-i", str(mov), "-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "rgba", "-"]).stdout
+        return np.nonzero(np.frombuffer(raw, dtype=np.uint8).reshape(1920, 1080, 4)[..., 3] > 64)[0]
+
+    cap = rows({**base, "captions": caps, "graphics": []}, "cap")
+    for kind in ("keyword_card", "counter"):
+        gr = rows({**base, "captions": None, "graphics": [_graphic(kind, "center")]}, kind)
+        assert gr.size and gr.max() < cap.min(), kind  # the graphic ends above the caption on the seam
 
 
 def test_hook_title_avoids_both_faces_and_ends_above_the_seam_captions(tmp_path, monkeypatch):

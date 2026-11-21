@@ -439,18 +439,30 @@ def validate_layout_faces(fin: FinishPlan, story: StoryPlan, words: WordTable, f
     return issues
 
 
-def layout_face_issues(ws, fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
-    """validate_layout_faces with the workspace's perception (nothing to read when the plan stacks nothing)."""
+def _perception(ws, name: str) -> dict | None:
     import json
 
+    p = ws.path("perception", name)
+    return json.loads(p.read_text()) if p.exists() else None
+
+
+def layout_face_issues(ws, fin: FinishPlan, story: StoryPlan, words: WordTable) -> list[Issue]:
+    """validate_layout_faces with the workspace's perception (nothing to read when the plan stacks nothing)."""
     if not fin.layouts:
         return []
+    return validate_layout_faces(fin, story, words, _perception(ws, "faces.json"), _perception(ws, "speakers.json"))
 
-    def load(name: str) -> dict | None:
-        p = ws.path("perception", name)
-        return json.loads(p.read_text()) if p.exists() else None
 
-    return validate_layout_faces(fin, story, words, load("faces.json"), load("speakers.json"))
+def stackable_items(ws, story: StoryPlan, words: WordTable) -> list[str]:
+    """Story items a `stack` layout would pass validate_layout_faces for (the finish context names them)."""
+    from reel.schemas.plan import Layout
+
+    faces, speakers = _perception(ws, "faces.json"), _perception(ws, "speakers.json")
+    if not faces:
+        return []
+    probe = FinishPlan.model_construct(layouts=[Layout(item=it.id, layout="stack", reason="probe") for it in story.items])
+    bad = {i.path for i in validate_layout_faces(probe, story, words, faces, speakers)}
+    return [it.id for n, it in enumerate(story.items) if f"layouts[{n}]" not in bad]
 
 
 # ------------------------------------------------------------------ patches
