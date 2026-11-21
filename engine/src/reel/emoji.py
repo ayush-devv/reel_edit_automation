@@ -41,9 +41,16 @@ def name(e: str) -> str | None:
 
 def svg_uri(e: str) -> str | None:
     n = name(e)
-    if n is None:
+    return None if n is None else named_uri(n)
+
+
+def named_uri(n: str) -> str | None:
+    """A Noto emoji by its icon name (noto:fire → "fire"), or None."""
+    if not n or not ICON_SET.exists():
         return None
     icons, _, w, h = _set()
+    if n not in icons:
+        return None
     ic = icons[n]
     svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {ic.get("width", w)} {ic.get("height", h)}">'
            f'{ic["body"]}</svg>')

@@ -200,6 +200,16 @@ class MotionBox(_Strict):
     h: float = owned("remotion")
 
 
+class StackMark(_Strict):
+    """A `mark` drawn on one word of a kinetic_stack (lowered into the stack's event, like keyword_swap into a caption word)."""
+
+    id: str  # the plan's mark id (the stroke's seed)
+    word: int = owned("remotion")  # index into the stack's words
+    at_f: int = owned("remotion")  # the stroke starts here (its word is said)
+    mark: str = owned("remotion")  # highlight | strike | underline | circle | box
+    color: str = owned("remotion")
+
+
 class MotionEvent(_Strict):
     """A motion-track element (FinishPlan.motion) on output frames, drawn by renderer/src/kit/<kind>.tsx.
 
@@ -223,6 +233,7 @@ class MotionEvent(_Strict):
     accent: str = owned("remotion", default="#FFD400")  # brand accent, else the caption emphasis colour
     count: int = owned("remotion", default=0)
     boxes: list[MotionBox] = owned("remotion", default_factory=list)
+    marks: list[StackMark] = owned("remotion", default_factory=list, exclude_if=_empty)  # kinetic_stack: marks on its words
 
 
 class Timeline(_Strict):
@@ -256,7 +267,7 @@ def field_owners(model: type[BaseModel] = Timeline, prefix: str = "") -> dict[st
             out[f"{prefix}{name}"] = extra["owner"]
         ann = f.annotation
         for sub in (VideoClip, AudioClip, Ducking, Grade, TransitionEvent, CaptionTrack, CaptionPage, CaptionWord, TitleEvent, FlashEvent, PipEvent,
-                    EffectEvent, GraphicEvent, MotionEvent, MotionBox):
+                    EffectEvent, GraphicEvent, MotionEvent, MotionBox, StackMark):
             if ann is sub or (getattr(ann, "__args__", None) and sub in ann.__args__):
                 out.update(field_owners(sub, f"{prefix}{name}[]."))
     return out

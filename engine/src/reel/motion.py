@@ -2,17 +2,20 @@
 geometry shared by compile (frames, QA boxes), validate (rules) and the renderer kit (renderer/src/kit/<kind>.tsx draws
 inside the boxes compile stores on each MotionEvent).
 
-Part A draws kinetic_stack and number_tiles (and keyword_swap through the captions); the other kinds compile and
-validate but the renderer does not draw them yet, so the validator refuses them (DRAWN).
+keyword_swap is drawn by the captions, the other kinds by renderer/src/kit (DRAWN: what the validator accepts). Sound comes from the
+motion too: CUES is each kind's fixed cue table (mirrored in renderer/src/kit/cues.ts), which compile turns into sfx
+AudioClips from the synthesised pack (reel.sfx_synth) in the house style's mood.
 """
 
 from __future__ import annotations
 
 KINDS = ("kinetic_stack", "number_tiles", "keyword_swap", "icon_pop", "mark", "orbit_ring", "path_trail", "burst")
-DRAWN = {"kinetic_stack", "number_tiles", "keyword_swap"}  # TODO(part B): icon_pop, mark, orbit_ring, path_trail, burst
+DRAWN = {"kinetic_stack", "number_tiles", "keyword_swap"}
 CAPTION_KINDS = {"keyword_swap"}  # lowered into caption word fields, not a MotionEvent
 HIDES_CAPTION = {"kinetic_stack"}  # kinds that show the line itself, so they may hide the captions under them
-STYLES = {"kinetic_stack": {"", "slam"}, "number_tiles": {"", "tracker"}}  # other kinds: "" only until part B
+# per kind; "" = the default. orbit_ring "face": the ring circles the speaker's face (band center; no centre word)
+STYLES = {"kinetic_stack": {"", "slam"}, "number_tiles": {"", "tracker"}, "orbit_ring": {"", "face"}}
+ACCENT_KINDS = {"orbit_ring", "path_trail", "burst"}  # the designed accents: at most one per RING_GAP_S
 MARKS = {"highlight", "strike", "underline", "circle", "box"}
 FACES = {"script", "serif", "condensed", "display"}
 COLOR_ROLES = {"problem", "answer", "neutral"}
@@ -22,13 +25,18 @@ STACK_MAX_WORDS = 4
 TILES_MAX = 5
 TILE_MAX_CHARS = 18  # one tile label, on one line
 ICON_LABEL_MAX_WORDS = 3
-RING_GAP_S = 10.0  # at most one orbit_ring / burst per this many seconds
+CENTRE_MAX_WORDS = 2  # orbit_ring / burst centre word(s)
+ORBIT_MAX = 6  # icons on an orbit ring
+BURST_COUNT = (3, 24)
+RING_GAP_S = 10.0  # at most one designed accent (ACCENT_KINDS) per this many seconds
 MOTION_MAX = 12
 
 # a kind stays on screen at least this long (its entrance plus a beat to read)
 MIN_US = {"kinetic_stack": 1_200_000, "number_tiles": 2_500_000, "icon_pop": 1_000_000, "mark": 900_000, "orbit_ring": 2_000_000,
           "path_trail": 1_500_000, "burst": 1_200_000}
 STACK_STAGGER_US = 170_000  # kinetic_stack without reveal words: one word every this long
+TRAIL_STAGGER_US = 220_000  # path_trail without reveal words: the dot reaches one word every this long
+REVEALS = {"kinetic_stack": STACK_STAGGER_US, "path_trail": TRAIL_STAGGER_US}  # kinds that build text word by word
 TILE_HOLD_US = 1_000_000  # a tile stays in its band this long before it docks (sooner when the next tile pops)
 DOCK_US = 400_000  # the flight from the band into the tracker
 DOCK_LEAD_F = 2  # a tile docks at least this many frames before the next one pops
@@ -62,3 +70,49 @@ def stack_words(text: str) -> list[str]:
 
 def color_of(role: str, accent: str, base: str) -> str:
     return PROBLEM if role == "problem" else base if role == "neutral" else accent
+
+
+# ------------------------------------------------------------------ sound from motion (spec §3; claude-motion-and-sound.md §3.5)
+# The kit's animation lengths that sound cues land on (ms), and each kind's cues as (role, anchor, offset ms). Anchors are
+# frames compile already has: start (start_f), reveal (every reveal_f), last_reveal, dock (every dock_f). A mark drawn on a
+# kinetic_stack's word cues from its own start. renderer/src/kit/cues.ts holds the same table (test_motion checks they agree),
+# and the kit animates from it, so each sound lands on the move it belongs to.
+TIMING_MS = {"mark_draw": 350, "ring_draw": 600, "burst_fly": 450, "trail_tail": 300}
+CUES: dict[str, list[tuple[str, str, int]]] = {
+    "kinetic_stack": [("land", "last_reveal", 0)],  # the key word slams in
+    "number_tiles": [("note", "reveal", 0), ("whoosh", "dock", 200)],  # each tile a note (rising), each dock mid-flight
+    "icon_pop": [("tick", "start", 0)],
+    "mark": [("scratch", "start", 0)],  # the stroke starts on its word
+    "orbit_ring": [("whoosh", "start", 0), ("sparkle", "start", TIMING_MS["ring_draw"])],  # the ring closes, icons lock on
+    "path_trail": [("whoosh", "start", 0), ("tick", "last_reveal", 0)],  # the dot sets off; the last word lands
+    "burst": [("land", "start", 0), ("sparkle", "start", TIMING_MS["burst_fly"])],  # the pop; the particles lock into the ring
+}
+CUE_GAIN_DB = {"land": -10.0, "scratch": -12.0, "tick": -14.0, "note": -12.0, "whoosh": -14.0, "turn": -10.0, "rise": -14.0, "sparkle": -15.0}
+CUE_CLASH_F = 6  # a cue this close (frames, anchor to anchor) to an Editor SFX or an earlier cue is dropped
+DEFAULT_MOOD = "reflective"  # the palette when the house style sets no sound_mood
+
+
+def cues_json() -> dict:
+    """The table as renderer/src/kit/cues.ts writes it."""
+    return {"timing_ms": dict(TIMING_MS), "cues": {k: [{"role": r, "at": a, "ms": ms} for r, a, ms in v] for k, v in CUES.items()}}
+
+
+# ------------------------------------------------------------------ icons (icon_pop, orbit_ring, burst)
+
+
+def icon_uri(icon: str, colour: str = "#FFFFFF") -> str | None:
+    """An iconify id (lucide:clock, ph:rocket-launch, noto:fire) or one emoji → an SVG data: URI, or None. The overlay
+    gets the URI in its props (no network at render); line icons take `colour`, Noto emoji keep their own colours."""
+    from reel import emoji, icons
+
+    icon = (icon or "").strip()
+    prefix, sep, name = icon.partition(":")
+    if not icon:
+        return None
+    if not sep:
+        return emoji.svg_uri(icon)
+    if prefix in icons.SETS:
+        return icons.svg_uri(prefix, name, colour)
+    if prefix == "noto":
+        return emoji.named_uri(name)
+    return None

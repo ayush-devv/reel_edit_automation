@@ -168,6 +168,122 @@ def test_other_kinds_compile_to_a_band_box_for_part_b():
     assert all(len(m.boxes) == 1 and m.boxes[0].w > 0.5 for m in tl.motion)  # full-band box (orbit_ring / burst)
 
 
+# ------------------------------------------------------------------ sound from motion
+
+
+def _synth_idx(moods=("reflective", "energetic"), refused=()):
+    """IDX with a fake synthesised palette (so the tests don't depend on `reel assets synth` having run here): two
+    variants per role and mood, five notes listed high to low (the palette sorts them by pitch), peaks at 0 ms."""
+    from dataclasses import replace
+
+    from reel.sfx_synth import ROLES
+
+    sfx = {k: v for k, v in IDX.sfx.items() if not v.get("mood")}
+    for mood in moods:
+        for role in ROLES:
+            pitches = [1174.66, 987.77, 880.0, 783.99, 659.26] if role == "note" else [0, 0]
+            for n, hz in enumerate(pitches):
+                i = f"syn_{mood}_{role}_{n}"
+                sfx[i] = {"id": i, "file": f"/x/{i}.wav", "duration_ms": 300, "peak_ms": 0, "mood": mood, "role": role, "license": "owned",
+                          **({"pitch_hz": hz} if hz else {})}
+    return replace(IDX, sfx=sfx, refused={r: [("refused", "test")] for r in refused})
+
+
+def _cued(motion, idx=None, **kw):
+    fin = dict(sfx=[]) | {k: v for k, v in kw.items() if k != "sound_mood"}
+    return compile_timeline(_story(), _finish(motion=list(motion), **fin), WORDS, CLIPS, FPS, idx or _synth_idx(), sound_mood=kw.get("sound_mood"))
+
+
+def _cues(tl):
+    return [a for a in tl.audio if a.id.startswith("cue_")]
+
+
+def test_the_kit_and_the_engine_share_one_cue_table():
+    import re
+    from pathlib import Path
+
+    from reel.sfx_synth import ROLES
+
+    src = (Path(config.REPO_ROOT) / "renderer" / "src" / "kit" / "cues.ts").read_text()
+    lit = re.search(r"export const KIT = (\{.*?\}) as const;", src, re.S).group(1)
+    assert json.loads(lit) == mo.cues_json()
+    assert set(mo.CUES) == set(mo.KINDS) - mo.CAPTION_KINDS  # every drawn kind makes a sound
+    assert {r for v in mo.CUES.values() for r, _a, _ms in v} <= set(ROLES) and set(mo.CUE_GAIN_DB) == set(ROLES)
+    assert {a for v in mo.CUES.values() for _r, a, _ms in v} <= {"start", "reveal", "last_reveal", "dock"}
+
+
+def test_motion_cues_land_on_the_kit_frames_and_notes_rise_through_a_list():
+    tl = _cued([STACK, TILES])
+    stack, tiles = tl.motion
+    cues = _cues(tl)
+    assert all(c.role == "sfx" and tl.assets[c.asset].kind.value == "sfx" and tl.assets[c.asset].license == "owned" for c in cues)
+    at = {c.id: (c.at_f, c.asset) for c in cues}
+    ms = lambda v: tb.us_to_frame(v * 1000, FPS)  # noqa: E731
+    assert at["cue_m1_0"] == (stack.reveal_f[-1], "syn_reflective_land_0")  # the key word slams in
+    notes = [at[c][1] for c in sorted(at) if at[c][1].startswith("syn_reflective_note")]
+    assert notes == ["syn_reflective_note_4", "syn_reflective_note_3", "syn_reflective_note_2"]  # 659 → 784 → 880 Hz: rising
+    assert sorted(f for f, a in at.values() if "note" in a) == tiles.reveal_f
+    assert sorted(f for f, a in at.values() if "whoosh" in a) == [d + ms(200) for d in tiles.dock_f]
+    whooshes = [a for f, a in sorted(at.values()) if "whoosh" in a]
+    assert whooshes == ["syn_reflective_whoosh_0", "syn_reflective_whoosh_1", "syn_reflective_whoosh_0"]  # variants in turn
+    assert [c.gain_db for c in cues if "land" in c.asset] == [mo.CUE_GAIN_DB["land"]]
+    # the style's mood picks the palette; no palette on this machine (or no motion): no cues
+    assert {c.asset.split("_")[1] for c in _cues(_cued([STACK, TILES], sound_mood="energetic"))} == {"energetic"}
+    assert _cues(_cued([STACK, TILES], idx=_synth_idx(moods=("energetic",)))) == []  # default reflective, not installed
+    assert _cues(_cued([])) == [] and _cued([]).audio == _cued([], idx=IDX).audio
+    # the licence gate's refusals hold for cues
+    assert "syn_reflective_land_0" not in {c.asset for c in _cues(_cued([STACK], idx=_synth_idx(refused=["syn_reflective_land_0"])))}
+
+
+def test_a_cue_near_an_editor_sfx_is_dropped():
+    from reel.schemas.plan import SfxAnchor, SfxCue
+
+    base = _cued([TILES])
+    second = base.motion[0].reveal_f[1]
+    word = 23  # the second tile's reveal word: the Editor put a sound on it
+    sfx = [SfxCue(id="s01", sfx="whoosh_01", anchor=SfxAnchor.word, item="k02", word=word, gain_db=-12, reason="r")]
+    tl = _cued([TILES], sfx=sfx)
+    notes = sorted(a.at_f for a in _cues(tl) if "note" in a.asset)
+    assert second not in notes and len(notes) == 2 and any(a.id == "s01" for a in tl.audio)
+    assert len(_cues(tl)) == len(_cues(base)) - 1
+    # the rule is anchor to anchor, CUE_CLASH_F frames either side: further away, both sound
+    from reel.compile import motion_cues
+
+    ev = base.motion[0]
+    pal = _synth_idx().sfx
+    for gap, kept in ((mo.CUE_CLASH_F, False), (mo.CUE_CLASH_F + 1, True)):
+        out = motion_cues([ev], pal, "reflective", [ev.reveal_f[0] + gap], FPS, base.duration_f)
+        assert (ev.reveal_f[0] in [f for _i, _a, f, _g in out]) is kept
+    # two cues of the motion track that close: the later one is dropped
+    a = ev.model_copy(update={"id": "a"})
+    b = ev.model_copy(update={"id": "b", "reveal_f": [f + 2 for f in ev.reveal_f], "dock_f": [f + 2 for f in ev.dock_f]})
+    out = motion_cues([a, b], pal, "reflective", [], FPS, base.duration_f)
+    assert not any(c.startswith("cue_b_") for c, *_ in out)
+
+
+def test_the_house_style_sound_mood_reaches_compile_and_its_hash(tmp_path, monkeypatch):
+    from reel.runner import StageContext
+    from reel.stages import edit
+    from reel.workspace import Workspace
+
+    with pytest.raises(ValueError):
+        styles.Style(name="x", sound_mood="loud")
+    assert "sound_mood" not in styles.LOCKABLE  # the engine places the cues: nothing in a plan can depart from it
+    monkeypatch.setenv("REEL_CONFIG_DIR", str(tmp_path / "cfg"))
+    ws = Workspace.create(tmp_path / "ws")
+    brief = tmp_path / "brief.json"
+    brief.write_text(json.dumps({"project": "p"}))
+    ctx = StageContext(ws=ws, options={"brief": str(brief)})
+    plain = edit._compile_hash(ctx)
+    assert edit._sound_mood_key(ctx) == {}  # no style: no key, old hashes unchanged
+    styles.save(styles.Style(name="moody", sound_mood="energetic"))
+    styles.save(styles.Style(name="quiet"))
+    brief.write_text(json.dumps({"project": "p", "style": "quiet"}))
+    assert edit._compile_hash(ctx) == plain  # a style without a mood: unchanged
+    brief.write_text(json.dumps({"project": "p", "style": "moody"}))
+    assert edit._sound_mood_key(ctx) == {"sound_mood": "energetic"} and edit._compile_hash(ctx) != plain
+
+
 # ------------------------------------------------------------------ rediff, props, preview
 
 

@@ -56,6 +56,9 @@ class Style(BaseModel):
     sfx_per_min: float | None = None  # target density (±50 %)
     music_mood: str | None = None  # music index mood, or "none" (no music bed)
     music_energy: str | None = None  # music index energy
+    # the synthesised palette (reel.sfx_synth.MOODS) the motion track's sound cues come from; unset = reflective.
+    # The engine places those cues itself, so nothing in a finish plan can depart from it: never lockable
+    sound_mood: str | None = None
     graphic_kinds: list[str] | None = None  # allowed graphic and motion-track kinds ([] = none)
     graphic_styles: dict[str, str] = Field(default_factory=dict)  # kind (graphic or motion) → the style it always uses
     hook_title: str | None = None  # card | behind | none
@@ -114,6 +117,10 @@ class Style(BaseModel):
             raise ValueError(f"hook_title must be one of {', '.join(HOOK_TITLE_STYLES)}")
         if self.punch_in is not None and self.punch_in not in PUNCH_IN_STYLES:
             raise ValueError(f"punch_in must be one of {', '.join(PUNCH_IN_STYLES)}")
+        from reel.sfx_synth import MOODS
+
+        if self.sound_mood is not None and self.sound_mood not in MOODS:
+            raise ValueError(f"sound_mood must be one of {', '.join(MOODS)}")
         bad = [k for k in self.graphic_styles if k not in _kind_names()]
         if bad:
             raise ValueError(f"graphic_styles: unknown kinds {bad}")
@@ -130,7 +137,7 @@ class Style(BaseModel):
 
 
 PACING = ("max_pause_ms", "cuts_per_min")  # the story pass's: guidance only, nothing a finish plan can break
-LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", "editor_rules", *PACING))
+LOCKABLE = tuple(f for f in Style.model_fields if f not in ("name", "description", "locked", "editor_rules", "sound_mood", *PACING))
 
 
 # ------------------------------------------------------------------ storage
@@ -264,7 +271,8 @@ def pack_md(style: Style | None, brand=None) -> str:
               + "Other fields are strong defaults: depart only for a clear reason in your plan's reasons. "
               "It overrides the client's learned style where they differ; a brand kit still overrides it.",
               "Meanings: `transitions` / `sfx_categories` / `graphic_kinds` = the only ones allowed (graphics and motion kinds; [] = none); `sfx_per_min` = SFX cues "
-              "per minute of reel; `graphic_styles` = the style each graphic kind uses; `punch_in` none | instant (ramp 0) | ramped; "
+              "per minute of reel; `graphic_styles` = the style each graphic kind uses; `sound_mood` = the palette of the sound cues the engine "
+              "adds to your motion elements (don't add SFX for them); `punch_in` none | instant (ramp 0) | ramped; "
               "`max_pause_ms` / `cuts_per_min` = the pace the cut was made for (already set by the story pass).", "",
               "```json", json.dumps(data, indent=1, ensure_ascii=False), "```", ""]
     if style.editor_rules:
