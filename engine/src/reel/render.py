@@ -287,6 +287,10 @@ def clip_shots(c: VideoClip, fps: Fraction, faces: dict | None, scenes: dict | N
     cuts = ((scenes or {}).get(c.asset) or {}).get("cuts_us", [])
     if not samples:
         return [framing.Shot(0, fallback, None)]
+    if c.layout == "stack":  # split screen (finish.layouts); None when no camera segment shows the two people
+        stacked = framing.stack_shots(c, fps, cuts, samples, fallback)
+        if stacked:
+            return stacked
     crop_w = crop_share(*src_size, *out_size) if src_size else 1.0
     return framing.shots(c, fps, cuts, samples, fallback, crop_w=crop_w, speakers=(speakers or {}).get(c.asset))
 
@@ -321,6 +325,8 @@ def _geometry(c: VideoClip, src_w: int, src_h: int, out_w: int, out_h: int, fps:
     from reel import framing
 
     shots = centre if isinstance(centre, list) else [framing.Shot(0, centre, None)]
+    if any(s.layout == "stack" for s in shots):
+        return _stack_geometry(c, shots, src_w, src_h, out_w, out_h, fps, lut, tag)
     crops = [cover_crop(src_w, src_h, out_w, out_h, s.centre) for s in shots]
     sw, sh = crops[0][0], crops[0][1]
     starts = [s.start_f for s in shots]
@@ -347,6 +353,50 @@ def _geometry(c: VideoClip, src_w: int, src_h: int, out_w: int, out_h: int, fps:
     on = "+".join(f"between(n,{a},{b - 1})" for a, b in fills)
     return (f"split[gc{t}][gf{t}];[gc{t}]{chain}[gcc{t}];[gf{t}]{fill},{lut_chain(lut)}format=yuv420p[gff{t}];"
             f"[gcc{t}][gff{t}]overlay=0:0:enable='{on}'")
+
+
+def stack_chain(shots: list, src_w: int, src_h: int, out_w: int, out_h: int, lut: Path | None, t: str) -> str:
+    """Split screen: the source scaled once, two crop windows (left person on top, right one below, each on its own face;
+    reel.framing.stack_geometry), vstack, a thin neutral divider on the seam. Non-stack shots reuse the nearest stack
+    shot's windows (the caller shows its normal framing there). Never zoomed: scale keyframes don't apply to a stack."""
+    from reel import framing
+
+    geo = framing.stack_geometry(shots, src_w, src_h, out_w, out_h)
+    sw, sh, half = geo["sw"], geo["sh"], geo["half"]
+    known = [cr for cr in geo["crops"] if cr]
+    crops, last = [], known[0]
+    for cr in geo["crops"]:
+        last = cr or last
+        crops.append(last)
+    starts = [s.start_f for s in shots]
+
+    def expr(vals: list[int]) -> str:
+        return framing.piecewise(vals, starts) if len(set(vals)) > 1 else str(vals[0])
+
+    xa, ya = expr([cr[0][0] for cr in crops]), expr([cr[0][1] for cr in crops])
+    xb, yb = expr([cr[1][0] for cr in crops]), expr([cr[1][1] for cr in crops])
+    d = framing.STACK_DIVIDER_PX
+    return (f"scale={sw}:{sh}:flags=lanczos,split[sa{t}][sb{t}];[sa{t}]crop={out_w}:{half}:x='{xa}':y='{ya}'[sta{t}];"
+            f"[sb{t}]crop={out_w}:{out_h - half}:x='{xb}':y='{yb}'[stb{t}];[sta{t}][stb{t}]vstack,"
+            f"drawbox=x=0:y={half - d // 2}:w={out_w}:h={d}:color={framing.STACK_DIVIDER}:t=fill,{lut_chain(lut)}format=yuv420p")
+
+
+def _stack_geometry(c: VideoClip, shots: list, src_w: int, src_h: int, out_w: int, out_h: int, fps: Fraction,
+                    lut: Path | None, tag: str) -> str:
+    """A clip with split-screen shots: the stack chain, laid over the normal framing only during the stack shots when
+    some camera segment could not be stacked (that segment keeps its crop)."""
+    from dataclasses import replace
+
+    t = tag or "x"
+    st = stack_chain(shots, src_w, src_h, out_w, out_h, lut, t)
+    on = [(s.start_f, shots[k + 1].start_f if k + 1 < len(shots) else c.dur_f) for k, s in enumerate(shots) if s.layout == "stack"]
+    if len(on) == len(shots):
+        return st
+    plain = [replace(s, layout="crop", boxes=None) if s.layout == "stack" else s for s in shots]
+    rest = _geometry(c, src_w, src_h, out_w, out_h, fps, plain, lut, tag=f"{t}n")
+    enable = "+".join(f"between(n,{a},{b - 1})" for a, b in on)
+    return (f"split[kc{t}][ks{t}];[kc{t}]{rest}[kcc{t}];[ks{t}]{st}[kss{t}];"
+            f"[kcc{t}][kss{t}]overlay=0:0:enable='{enable}'")
 
 
 def source_size(path: Path) -> tuple[int, int]:
