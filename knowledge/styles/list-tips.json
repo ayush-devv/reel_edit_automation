@@ -1,0 +1,29 @@
+{
+ "name": "list-tips",
+ "description": "A spoken numbered list ('three ways to…') shown, not just captioned: the list is the visual system (tiles that dock into a tracker), each section's key words are built on screen, the key word changes typeface, icons pop on the nouns, marks land the jokes and contrasts, and every sound comes from a visible move. Distilled from the decoded reference reels (cyberrshavkat for the list grammar; marcel_grauu and david23garci for the keyword ideas): teach the mapping, not a layout to copy. Needs the transcript only.",
+ "transitions": ["whip", "zoom"],
+ "graphic_kinds": ["cta_card", "kinetic_stack", "number_tiles", "keyword_swap", "icon_pop", "mark", "orbit_ring", "path_trail", "burst"],
+ "graphic_styles": {"number_tiles": "tracker"},
+ "sound_mood": "energetic",
+ "hook_title": "none",
+ "punch_in": "instant",
+ "punch_in_max_scale": 1.2,
+ "editor_rules": [
+  "Make a beat map first: find the setup that counts ('three ways', 'two reasons', 'number one'), each point, the turn if any and the payoff. The list is the reel's visual system; everything else serves it.",
+  "Numbered list: one number_tiles group across the list (item = the first point's line, to_item = the last point's line), reveal_words = the word where each point starts ('one', 'first', 'next'), a 1–2-word label per point (its key noun), band lower. The tracker then shows where we are until the last point ends. One list per reel.",
+  "While the list is up its tiles own the lower and upper bands: put every other element in the center band, one at a time.",
+  "One kinetic_stack per section (the hook, each point, the payoff): its 1–4 key words built word by word on the words that say them, hide_caption true, color_role answer on the key word (problem when the line names the problem). Never stack a whole sentence.",
+  "Key word typeface swap: keyword_swap the one word that carries a point, on a line that is not stacked (a stack hides the captions under it, swap included; 2–4 per reel): face script + color_role answer for the answer or benefit, face condensed + color_role problem for the problem. Two colour roles only, plus the white of the captions.",
+  "Icons on spoken nouns: an icon_pop on a concrete noun as it is said (lucide/ph line icons for objects and tools, noto emoji for feelings and food); a label only when the icon alone is ambiguous; at most one per line and never without a noun.",
+  "Marks for jokes and contrasts: strike the joke word or the wrong belief (color_role problem), circle or highlight the answer; when the line is stacked, mark the stack's word (same band, text = that word).",
+  "At most one designed accent (orbit_ring, path_trail or burst) per 10 s, 1–2 per reel: orbit_ring when a line names several tools or things that belong together, path_trail for a before → after line, burst on a result or the payoff.",
+  "Sound comes from the motion (the engine adds a cue for each move, energetic palette): don't add SFX for motion elements. Editor SFX only on a cut or an event nothing on screen moves for.",
+  "Leave plain beats: at least one line in each section with captions only, and never two motion elements on one line (a mark on a stack's word is part of the stack).",
+  "Said → shown: 'Here's three ways to become a better editor' → a kinetic_stack 'THREE WAYS' built on 'three' … 'ways', color_role answer (WAYS in the answer colour); the number_tiles group starts at 'Number one'; the swaps go on the points' unstacked lines.",
+  "Said → shown: 'to become a kick-ass video editor' → a mark (strike, problem) on 'kick-ass' as it is said: the joke lands on the word.",
+  "Said → shown: 'you need to be using keyboard shortcuts' → an icon_pop lucide:keyboard on 'keyboard', label 'shortcuts'.",
+  "Said → shown: 'no matter what editing software you're using' → an orbit_ring, centre 'ANY SOFTWARE', items = three tool icons (lucide:film, lucide:scissors, lucide:clapperboard).",
+  "Said → shown: 'sound design can make a really boring video into a really exciting video' → a path_trail 'from boring to exciting', the dot reaching 'exciting' as it is said.",
+  "Said → shown: '100 clips, one hour' / 'Dentist approved?' → a kinetic_stack '100 CLIPS ONE HOUR' with the number in the answer colour; a burst of ✅ around 'APPROVED' on the result."
+ ]
+}

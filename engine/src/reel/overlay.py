@@ -197,6 +197,14 @@ def build_props(tl: Timeline, root: Path, faces: dict | None, ocr: dict | None =
             meta = lib.get(g["uri"])
             g["data"] = lottie.load_for_render(meta, g.get("accent")) if meta else None
     d["graphics"] = [g for g in d["graphics"] if (g["kind"] != "emoji_pop" or g["uri"]) and (g["kind"] != "lottie" or g.get("data"))]
+    if d.get("motion"):  # motion icons as data: URIs (no network at render): line icons white, a burst's in the accent
+        from reel.motion import icon_uri
+
+        for m in d["motion"]:
+            if m["kind"] in ("icon_pop", "burst") and m["icon"]:
+                m["uri"] = icon_uri(m["icon"], m["accent"] if m["kind"] == "burst" else "#FFFFFF") or ""
+            if m["kind"] == "orbit_ring":
+                m["uris"] = [u for u in (icon_uri(i) for i in m["items"]) if u]
     for t in d["titles"]:
         if t.get("layer") != "behind":  # the behind-the-subject title is meant to sit behind the head
             t.update(title_layout(t, spans, tl.width, tl.height))

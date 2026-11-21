@@ -78,6 +78,11 @@ Kind-specific fields are optional with neutral defaults, and `decide.all_require
 | `qa.py reading_speed`, proof list | Read `kinetic_stack` text |
 | `decide.finish_pack` | Lines describing each kind, its fields, when to use it and limits; the reference "said → shown" examples for the chosen style |
 
+### Part B as built (`engine/mk-motion-b`)
+- **All eight kinds drawn.** `mark` on a `kinetic_stack` word (its `text` is one of the stack's words, same band, said during the stack) is lowered into the stack's `marks`, like `keyword_swap` into a caption word; otherwise it shows its own text. `orbit_ring` style `face` circles the face box inside a face zone (upper + center bands, the QA box). `path_trail` counts as a designed accent with `orbit_ring` and `burst`: one per 10 s.
+- **Cue table** (`reel.motion.CUES`, `kit/cues.ts`, checked equal): stack `land` on its last word; tiles `note` per reveal (rising pitch), `whoosh` 200 ms into each dock; icon `tick`; mark `scratch`; ring `whoosh` + `sparkle` when it closes; trail `whoosh` + `tick` on its last word; burst `land` + `sparkle` when the particles lock. Palette = house style `sound_mood` (default `reflective`); a cue within 6 frames (anchor to anchor) of an Editor SFX or an earlier cue is dropped; refused assets are skipped.
+- **`list-tips`** house style: `knowledge/styles/list-tips.json` (editor rules + "said → shown" examples, `sound_mood` energetic, no hook title).
+
 ## 5. Tests and exit
 - **Unit:** schema round trip with and without `motion`; compile frames and cues; rediff marks motion changes; validator rejects each rule; `story_edit` rebinding; QA mask includes motion.
 - **Renderer:** one integration test renders each kind once (still) through `render_overlay` with the real renderer and checks non-empty pixels in the band.

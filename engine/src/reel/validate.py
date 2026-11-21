@@ -758,7 +758,7 @@ def motion_texts(m) -> list[tuple[str, str]]:
     """(path suffix, on-screen text) a motion element shows."""
     if m.kind.value == "number_tiles":
         return [(f"items[{k}]", s) for k, s in enumerate(m.items)]
-    return [("text", m.text)] if m.text.strip() else []
+    return [("text", m.text)] if m.text.strip() else []  # orbit_ring items are icons, not text
 
 
 def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=None) -> list[Issue]:
@@ -767,7 +767,7 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
     at a time, ≤ 1 orbit_ring / burst per 10 s); no two elements in one band at once (nor with a top-band graphic); none
     in the hook title's band during the opening line; only kinds the renderer draws."""
     from reel import motion as mo
-    from reel.compile import GRAPHIC_MIN_US, GRAPHIC_MIN_US_BY_KIND, TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, group_items
+    from reel.compile import GRAPHIC_MIN_US, GRAPHIC_MIN_US_BY_KIND, TITLE_MAX_US, TITLE_MIN_US, WHOLE_REEL_GRAPHICS, group_items, mark_target, span_words
 
     issues: list[Issue] = []
     items = {it.id: it for it in story.items}
@@ -874,22 +874,63 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
                                 "would leave the speech unread.", f"Set hide_caption false (only {', '.join(sorted(mo.HIDES_CAPTION))} replaces the captions)."))
         if m.color_role and m.color_role not in mo.COLOR_ROLES:
             issues.append(Issue("bad_color_role", f"{path}.color_role", f"Colour role '{m.color_role}' is not known.", f"Use one of {sorted(mo.COLOR_ROLES)} or \"\"."))
+        def icon_ok(fld: str, icon: str) -> None:
+            if icon.strip() and mo.icon_uri(icon) is None:
+                issues.append(Issue("unknown_icon", f"{path}.{fld}", f"Icon '{icon}' is not available.",
+                                    "Use an id from the icon sets (lucide:clock, ph:rocket-launch, noto:fire) or one standard emoji; "
+                                    "the sets come with the renderer (renderer/node_modules)."))
+
+        def words_between(lo: int, hi: int, what: str) -> None:
+            if not lo <= n_words <= hi:
+                issues.append(Issue("motion_text", f"{path}.text", f"{kind} {what} has {n_words} words.", f"Use {lo}–{hi} words." if lo else f"Use ≤ {hi} words."))
+
         if kind == "icon_pop":
             if not m.icon.strip():
                 issues.append(Issue("motion_needs_icon", f"{path}.icon", "icon_pop needs an icon.", "Use an iconify id like lucide:clock, or one emoji."))
-            if n_words > mo.ICON_LABEL_MAX_WORDS:
-                issues.append(Issue("motion_text", f"{path}.text", f"icon_pop label has {n_words} words.", f"Use ≤ {mo.ICON_LABEL_MAX_WORDS} words."))
-        if kind == "mark" and m.mark not in mo.MARKS:
-            issues.append(Issue("bad_mark", f"{path}.mark", f"Mark '{m.mark}' is not available.", f"Use one of {sorted(mo.MARKS)}."))
-        if kind == "burst" and not 3 <= m.count <= 24:
-            issues.append(Issue("out_of_range", f"{path}.count", f"burst count {m.count} is outside 3–24.", "Use 6–12 particles."))
+            icon_ok("icon", m.icon)
+            words_between(0, mo.ICON_LABEL_MAX_WORDS, "label")
+        if kind == "mark":
+            if m.mark not in mo.MARKS:
+                issues.append(Issue("bad_mark", f"{path}.mark", f"Mark '{m.mark}' is not available.", f"Use one of {sorted(mo.MARKS)}."))
+            words_between(1, mo.STACK_MAX_WORDS, "text")
+        if kind == "path_trail":
+            words_between(1, mo.STACK_MAX_WORDS, "text")
+            if m.reveal_words and len(m.reveal_words) != n_words:
+                issues.append(Issue("reveal_count", f"{path}.reveal_words", f"{len(m.reveal_words)} reveal words for {n_words} words of text.",
+                                    "Give one reveal word per word of text, or [] for an even build."))
+        if kind == "orbit_ring":
+            if m.icon.strip():
+                issues.append(Issue("orbit_icon_field", f"{path}.icon", "orbit_ring takes its icons in `items`.", "Move the icon into items; set icon \"\"."))
+            if len(m.items) > mo.ORBIT_MAX:
+                issues.append(Issue("motion_items", f"{path}.items", f"{len(m.items)} icons on the ring.", f"Use ≤ {mo.ORBIT_MAX} icons, or [] for dots."))
+            for k, ic in enumerate(m.items):
+                icon_ok(f"items[{k}]", ic)
+            if not m.items and not (m.count == 0 or 3 <= m.count <= mo.ORBIT_MAX + 2):
+                issues.append(Issue("out_of_range", f"{path}.count", f"orbit_ring count {m.count} is outside 3–{mo.ORBIT_MAX + 2}.", "Use 0 (three dots) or 3–8 dots."))
+            if m.style == "face":
+                if m.text.strip():
+                    issues.append(Issue("motion_text", f"{path}.text", "A ring around the face has no centre word.", "Set text \"\", or use style \"\" for a ring around a word."))
+                if m.band.value != "center":
+                    issues.append(Issue("motion_band", f"{path}.band", "A ring around the face sits in the center band (it spans the head up to the top band).",
+                                        "Set band center."))
+            else:
+                words_between(1, mo.CENTRE_MAX_WORDS, "centre word")
+        if kind == "burst":
+            lo, hi = mo.BURST_COUNT
+            if not lo <= m.count <= hi:
+                issues.append(Issue("out_of_range", f"{path}.count", f"burst count {m.count} is outside {lo}–{hi}.", "Use 6–12 particles."))
+            icon_ok("icon", m.icon)
+            words_between(0, mo.CENTRE_MAX_WORDS, "centre word")
         for suffix, text in motion_texts(m):
             if any(norm(tok) in unconfirmed for tok in text.split()):
                 issues.append(Issue("motion_unconfirmed_name", f"{path}.{suffix}", "The text uses a name the ASR could not confirm.",
                                     "Use the confirmed spelling from the brief, or leave the name out."))
+        if mark_target(m, fin.motion, story) is not None:
+            continue  # drawn on a kinetic_stack's word, inside that stack: it takes no band of its own
         start = t_us(m.item, m.from_word)
         end = max(start + mo.MIN_US.get(kind, 1_000_000), t_us(last, m.to_word, end=True))
-        spans.append((n, m, start, end, {m.band.value} | ({"upper"} if kind == "number_tiles" else set())))
+        bands = {m.band.value} | ({"upper"} if kind == "number_tiles" or (kind == "orbit_ring" and m.style == "face") else set())
+        spans.append((n, m, start, end, bands))
 
     def overlap(a0: int, a1: int, b0: int, b1: int) -> bool:
         return a0 < b1 and b0 < a1
@@ -904,10 +945,10 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
             elif ba & bb:
                 issues.append(Issue("motion_band_clash", f"motion[{n2}]", f"{b.kind.value} and {a.kind.value} (motion[{n1}]) share the "
                                     f"{'/'.join(sorted(ba & bb))} band at the same time.", "Give them different words, or another band."))
-    rings = sorted((s, n) for n, m, s, _e, _b in spans if m.kind.value in ("orbit_ring", "burst"))
+    rings = sorted((s, n) for n, m, s, _e, _b in spans if m.kind.value in mo.ACCENT_KINDS)
     for (s1, _n1), (s2, n2) in zip(rings, rings[1:]):
         if s2 - s1 < mo.RING_GAP_S * 1e6:
-            issues.append(Issue("motion_too_often", f"motion[{n2}]", f"orbit_ring / burst again after {(s2 - s1) / 1e6:.1f} s.",
+            issues.append(Issue("motion_too_often", f"motion[{n2}]", f"A designed accent ({' / '.join(sorted(mo.ACCENT_KINDS))}) again after {(s2 - s1) / 1e6:.1f} s.",
                                 f"Keep at most one per {mo.RING_GAP_S:.0f} s: it is the reel's big moment."))
     # the hook title over the opening line owns the upper band; graphics own the band they are placed in
     if fin.hook_title.text.strip() and order:
@@ -933,6 +974,13 @@ def validate_motion(fin: FinishPlan, story: StoryPlan, words: WordTable, uid=Non
     if len(spans) > mo.MOTION_MAX:
         issues.append(Issue("too_much_motion", "motion", f"{len(spans)} motion elements in one reel.",
                             f"Keep at most {mo.MOTION_MAX}: leave plain beats between them.", "warning"))
+    # a keyword swap under an element that hides the captions is never seen
+    hidden = {w: n for n, m in enumerate(fin.motion) if m.hide_caption and m.kind.value in mo.HIDES_CAPTION and m.item in items
+              for w in span_words(story, m)}
+    for n, m in enumerate(fin.motion):
+        if m.kind.value in mo.CAPTION_KINDS and m.from_word in hidden:
+            issues.append(Issue("keyword_swap_hidden", f"motion[{n}]", f"Word {m.from_word} is under motion[{hidden[m.from_word]}], which hides the captions: "
+                                "the swap would never be seen.", "Swap a word on a line that is not stacked, or colour the stack's word instead.", "warning"))
     return issues
 
 

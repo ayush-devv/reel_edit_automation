@@ -10,7 +10,7 @@ from reel import config, overlay, qa
 from reel import motion as mo
 from reel.schemas.timeline import Timeline
 
-from test_motion import STACK, SWAP, TILES, _props, _tl
+from test_motion import BURST, ICON, MARK, ON_STACK, ORBIT, STACK, SWAP, TILES, TRAIL, _props, _tl
 
 
 def dock_frames(fps: int) -> int:  # kit/common.tsx dockFrames
@@ -58,6 +58,40 @@ def test_each_drawn_kind_renders_inside_its_band(tmp_path):
         inside, outside = _inside(a, m.boxes, f, qa.MASK_PAD)
         assert inside > 0.01, (m.kind, f, inside)
         assert outside < 0.0005, (m.kind, f, outside)  # the kit stays inside the boxes the QA mask uses
+
+
+def _after(ms: int) -> int:
+    return round(ms / 1000 * 30)  # the fixtures run at 30 fps
+
+
+@pytest.mark.integration
+@pytest.mark.skipif(not READY, reason="needs pinned ffmpeg + renderer/node_modules")
+@pytest.mark.parametrize("motion, at, faces", [
+    ([ICON], lambda m: m.start_f + 12, None),
+    ([MARK], lambda m: m.start_f + _after(mo.TIMING_MS["mark_draw"]) + 4, None),
+    ([STACK, ON_STACK], lambda m: m.marks[0].at_f + _after(mo.TIMING_MS["mark_draw"]) + 4, None),
+    ([ORBIT], lambda m: m.start_f + _after(mo.TIMING_MS["ring_draw"]) + 6, None),
+    ([ORBIT.model_copy(update={"style": "face", "text": ""})], lambda m: m.start_f + _after(mo.TIMING_MS["ring_draw"]) + 6,
+     [{"start_f": 0, "end_f": 10_000, "box": {"x": 0.32, "y": 0.2, "w": 0.36, "h": 0.24}, "text": []}]),
+    ([TRAIL], lambda m: m.reveal_f[1] + 2, None),  # mid-run: the dot leads the second word
+    ([TRAIL], lambda m: m.reveal_f[-1] + _after(mo.TIMING_MS["trail_tail"]) + 4, None),
+    ([BURST], lambda m: m.start_f + 4, None),  # mid-flight, motion-blurred
+    ([BURST.model_copy(update={"icon": ""})], lambda m: m.start_f + _after(mo.TIMING_MS["burst_fly"]) + 6, None),  # stars, locked
+], ids=["icon_pop", "mark", "mark_on_stack", "orbit_ring", "orbit_face", "path_trail_mid", "path_trail_end", "burst_flight", "burst_locked"])
+def test_each_part_b_kind_renders_inside_its_band(tmp_path, motion, at, faces):
+    tl = _tl(motion).model_copy(update={"captions": None})
+    m = tl.motion[0]
+    f = at(m)
+    assert m.start_f <= f < m.end_f
+    a = _alpha_at(tmp_path, tl, f, faces=faces)
+    inside, outside = _inside(a, m.boxes, f, qa.MASK_PAD)
+    assert inside > 0.01, (m.kind, f, inside)
+    assert outside < 0.0005, (m.kind, f, outside)
+    if faces:  # the ring circles the face; it never paints on it
+        b = faces[0]["box"]
+        H, W = a.shape
+        core = a[int((b["y"] + 0.2 * b["h"]) * H):int((b["y"] + 0.8 * b["h"]) * H), int((b["x"] + 0.2 * b["w"]) * W):int((b["x"] + 0.8 * b["w"]) * W)]
+        assert (core > 128).mean() < 0.002
 
 
 @pytest.mark.integration

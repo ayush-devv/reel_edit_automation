@@ -22,9 +22,12 @@ export type Box = { x: number; y: number; w: number; h: number }; // normalised 
 // Motion track (engine schemas/timeline.py MotionEvent): every frame the kit animates on comes from the engine; the kit
 // draws only inside `boxes` (each live over [start_f, end_f)), which the QA masks read.
 export type MotionBox = Box & { start_f: number; end_f: number };
+// marks: a `mark` drawn on one of a kinetic_stack's words (word = index into its words). uri / uris: icons as data: URIs,
+// added by build_props (icon_pop and burst: `icon`; orbit_ring: one per `items` entry).
+export type StackMark = { id: string; word: number; at_f: number; mark: string; color: string };
 export type MotionEvent = { id: string; kind: string; start_f: number; end_f: number; band: string; style: string; text: string;
   items: string[]; reveal_f: number[]; dock_f: number[]; icon: string; mark: string; color: string; accent: string; count: number;
-  boxes: MotionBox[] };
+  boxes: MotionBox[]; marks?: StackMark[]; uri?: string; uris?: string[] };
 // Per base clip: median face + burned-in text already in the footage (both to be kept clear).
 // Split screen (layout "stack"): `boxes` = both faces (top half, bottom half), `box` = the top one, captions on `seam_y`.
 export type FaceSpan = { start_f: number; end_f: number; box: Box | null; text: Box[]; layout?: string; boxes?: Box[]; seam_y?: number };

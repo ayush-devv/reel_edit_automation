@@ -291,7 +291,19 @@ def _compile_hash(ctx: StageContext) -> str:
                                                  "broll/index.json", "perception/vad.json", "perception/scenes.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
                           "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion"), "v": VERSION}
-                       | ({"levels": lv} if lv else {}))
+                       | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx))
+
+
+def _sound_mood_key(ctx: StageContext) -> dict:
+    """The house style's sound mood (the motion cues' palette): changing it must re-compile. No style, or one that sets no
+    mood: no key, old hashes unchanged."""
+    from reel import styles
+
+    try:  # the brief the finish pass reads (_house_style_fp)
+        st = styles.for_brief(brief_mod.load_brief(ctx.options.get("brief")) or brief_mod.load_brief(project.brief_path(ctx.ws)))
+    except Exception:  # noqa: BLE001 — an unreadable brief or style fails in the finish pass with a clear error
+        return {}
+    return {"sound_mood": st.sound_mood} if st is not None and st.sound_mood else {}
 
 
 def _logo_source_fp(ctx: StageContext) -> str | None:
@@ -347,7 +359,8 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan) -> tu
     accent = (inp.brand.colors.accent or inp.brand.colors.primary) if inp.brand else None
     tl = compile_timeline(story, fin, inp.words, inp.clips, inp.fps, inp.idx, edges=inp.edges, brand_family=family, brand_tokens=tokens,
                           brand_look=inp.brand.look if inp.brand else None, word_fixes=fixes, brand_accent=accent, brand_logo=logo,
-                          vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None)
+                          vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None,
+                          sound_mood=inp.style.sound_mood if inp.style is not None else None)
     from reel import adapt
 
     pal = _read_json(ctx, "perception", "palette.json") or {}

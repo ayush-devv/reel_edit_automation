@@ -3,14 +3,24 @@
 import React from "react";
 import { useCurrentFrame } from "remotion";
 import { MotionEvent, OverlayProps } from "../types";
+import { Burst } from "./burst";
+import { IconPop } from "./icon_pop";
 import { KineticStack } from "./kinetic_stack";
+import { Mark } from "./mark";
 import { NumberTiles } from "./number_tiles";
+import { OrbitRing } from "./orbit_ring";
+import { PathTrail } from "./path_trail";
 
-// TODO(part B): icon_pop, mark, orbit_ring, path_trail, burst. They compile and validate, but the validator refuses them
-// (reel.motion.DRAWN) until a component here draws them; an unknown kind draws nothing.
+// One component per kind the engine draws (reel.motion.DRAWN); an unknown kind draws nothing. Each reads only its
+// MotionEvent and the global props (faces, safe zones, size) and paints inside the boxes the engine gave it.
 const KIT: Record<string, React.FC<{ m: MotionEvent; p: OverlayProps }>> = {
   kinetic_stack: KineticStack,
   number_tiles: NumberTiles,
+  icon_pop: IconPop,
+  mark: Mark,
+  orbit_ring: OrbitRing,
+  path_trail: PathTrail,
+  burst: Burst,
 };
 
 export const MotionLayer: React.FC<{ events: MotionEvent[]; p: OverlayProps }> = ({ events, p }) => {

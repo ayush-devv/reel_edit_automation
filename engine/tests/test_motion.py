@@ -28,6 +28,13 @@ def _m(id_, kind, item, frm, to, **kw) -> Motion:
 
 
 STACK = _m("m1", "kinetic_stack", "k01", 8, 9, text="ONE TRICK", band=MotionBand.center, hide_caption=True)
+# part B kinds, each fine alone (one designed accent per 10 s: ORBIT, TRAIL and BURST don't go together)
+ICON = _m("i1", "icon_pop", "k02", 18, 19, icon="lucide:clock", text="ten percent", band=MotionBand.upper)
+MARK = _m("k1", "mark", "k02", 22, 22, text="separate", mark="underline", band=MotionBand.lower)
+ON_STACK = _m("k2", "mark", "k01", 9, 9, text="trick", mark="circle", band=MotionBand.center, color_role="problem")
+ORBIT = _m("o1", "orbit_ring", "k02", 24, 26, text="salary day", items=["lucide:wallet", "ph:calendar", "noto:money-bag"], band=MotionBand.center)
+TRAIL = _m("t1", "path_trail", "k01", 11, 13, text="save money every", band=MotionBand.lower)
+BURST = _m("b1", "burst", "k02", 19, 20, count=8, icon="🎉", text="ten", band=MotionBand.center)
 TILES = _m("m2", "number_tiles", "k01", 10, 26, to_item="k02", items=["Save", "Separate", "Salary day"], reveal_words=[11, 23, 26])
 SWAP = _m("m3", "keyword_swap", "k02", 20, 20, face="script", color_role="answer")
 MOTION = [STACK, TILES, SWAP]
@@ -162,10 +169,179 @@ def test_the_kit_flies_a_tile_as_long_as_compile_sizes_its_flight_box():
     assert f"Math.ceil({mo.DOCK_US / 1e6} * fps)" in src
 
 
-def test_other_kinds_compile_to_a_band_box_for_part_b():
-    tl = _tl([_m("i1", "icon_pop", "k02", 19, 20, icon="lucide:clock", text="ten"), _m("b1", "burst", "k02", 24, 25, count=8, band=MotionBand.upper)])
-    assert [m.kind for m in tl.motion] == ["icon_pop", "burst"]
-    assert all(len(m.boxes) == 1 and m.boxes[0].w > 0.5 for m in tl.motion)  # full-band box (orbit_ring / burst)
+def test_part_b_kinds_compile_to_their_band_and_frames():
+    tl = _tl([ICON, MARK, ORBIT])
+    icon, mark, orbit = tl.motion
+    assert [m.kind for m in tl.motion] == ["icon_pop", "mark", "orbit_ring"]
+    for m, band in ((icon, "upper"), (mark, "lower"), (orbit, "center")):
+        (box,) = m.boxes
+        x0, y0, x1, y1 = mo.band_rect(band, 1080, 1920)
+        assert (box.start_f, box.end_f) == (m.start_f, m.end_f) and box.y == pytest.approx(y0 / 1920, abs=1e-3)
+        assert box.h == pytest.approx((y1 - y0) / 1920, abs=1e-3) and box.w > 0.5  # the whole band
+    assert icon.start_f == _word_f(tl, 18) and (icon.icon, icon.text) == ("lucide:clock", "ten percent")
+    assert mark.start_f == _word_f(tl, 22) and mark.end_f - mark.start_f >= tb.us_to_frame(mo.MIN_US["mark"], FPS)
+    assert (mark.mark, mark.color) == ("underline", "#00FF00")  # no colour role: the accent
+    assert orbit.items == ORBIT.items and tl.captions.hidden == []  # none of them hides the captions
+    # path_trail builds word by word like a stack (an even build, or one reveal word per word) and runs on past its last word
+    (trail,) = _tl([TRAIL]).motion
+    step = tb.us_to_frame(mo.TRAIL_STAGGER_US, FPS)
+    assert trail.reveal_f == [trail.start_f + n * step for n in range(3)]
+    assert trail.end_f >= trail.reveal_f[-1] + tb.us_to_frame(mo.TIMING_MS["trail_tail"] * 1000, FPS)
+    t2 = _tl([TRAIL.model_copy(update={"reveal_words": [11, 12, 13]})])
+    assert t2.motion[0].reveal_f == [_word_f(t2, w) for w in (11, 12, 13)]
+    # a ring around the face paints in the face zone: the upper and center bands and the head between them
+    (face,) = _tl([ORBIT.model_copy(update={"style": "face", "text": ""})]).motion
+    zx0, zy0, zx1, zy1 = mo.face_zone(1080, 1920)
+    assert (face.boxes[0].y, face.boxes[0].y + face.boxes[0].h) == pytest.approx((zy0 / 1920, zy1 / 1920), abs=1e-3)
+    (burst,) = _tl([BURST]).motion
+    assert (burst.count, burst.icon, burst.text) == (8, "🎉", "ten")
+
+
+def test_a_mark_on_a_stack_word_is_drawn_by_the_stack():
+    tl = _tl([STACK, ON_STACK])
+    (stack,) = tl.motion  # no event of its own: the stack draws it
+    (mk,) = stack.marks
+    assert (mk.id, mk.word, mk.mark, mk.color) == ("k2", 1, "circle", mo.PROBLEM)  # "trick" is the stack's second word
+    assert mk.at_f == _word_f(tl, 9) and stack.start_f <= mk.at_f < stack.end_f
+    assert not errors(validate_motion(_finish(motion=[STACK, ON_STACK]), _story(), WORDS))  # it shares the stack's band by design
+    # a word that is not on the stack, or another band: the mark shows its own text in its band
+    own = ON_STACK.model_copy(update={"band": MotionBand.lower})
+    assert [m.kind for m in _tl([STACK, own]).motion] == ["kinetic_stack", "mark"] and _tl([STACK, own]).motion[0].marks == []
+    assert _tl([ON_STACK]).motion[0].kind == "mark"  # no stack: its own text
+    # the mark's scratch cue sounds from its own word
+    cues = {c.id: c for c in _cues(_cued([STACK, ON_STACK]))}
+    assert any(c.at_f == mk.at_f and "scratch" in c.asset for c in cues.values())
+    # stack marks are left out of the JSON when there are none: part A timelines with motion are unchanged
+    assert '"marks"' not in _tl([STACK]).model_dump_json() and '"marks"' in tl.model_dump_json()
+
+
+def test_icons_reach_the_props_as_data_uris():
+    props = _props(_tl([ICON, ORBIT]))
+    icon, orbit = props["motion"]
+    assert icon["uri"].startswith("data:image/svg+xml;base64,") and len(orbit["uris"]) == 3
+    import base64
+
+    assert b"#FFFFFF" in base64.b64decode(icon["uri"].split(",", 1)[1])  # a line icon in white
+    (burst,) = _props(_tl([BURST.model_copy(update={"icon": "lucide:star"})]))["motion"]
+    assert b"#00FF00" in base64.b64decode(burst["uri"].split(",", 1)[1])  # a burst's icons in the accent
+    assert mo.icon_uri("🎉") and mo.icon_uri("noto:fire") and mo.icon_uri("ph:rocket-launch") and mo.icon_uri("lucide:nope") is None
+    assert "uri" not in _props(_tl([STACK]))["motion"][0]  # other kinds carry none
+
+
+# ------------------------------------------------------------------ sound from motion
+
+
+def _synth_idx(moods=("reflective", "energetic"), refused=()):
+    """IDX with a fake synthesised palette (so the tests don't depend on `reel assets synth` having run here): two
+    variants per role and mood, five notes listed high to low (the palette sorts them by pitch), peaks at 0 ms."""
+    from dataclasses import replace
+
+    from reel.sfx_synth import ROLES
+
+    sfx = {k: v for k, v in IDX.sfx.items() if not v.get("mood")}
+    for mood in moods:
+        for role in ROLES:
+            pitches = [1174.66, 987.77, 880.0, 783.99, 659.26] if role == "note" else [0, 0]
+            for n, hz in enumerate(pitches):
+                i = f"syn_{mood}_{role}_{n}"
+                sfx[i] = {"id": i, "file": f"/x/{i}.wav", "duration_ms": 300, "peak_ms": 0, "mood": mood, "role": role, "license": "owned",
+                          **({"pitch_hz": hz} if hz else {})}
+    return replace(IDX, sfx=sfx, refused={r: [("refused", "test")] for r in refused})
+
+
+def _cued(motion, idx=None, **kw):
+    fin = dict(sfx=[]) | {k: v for k, v in kw.items() if k != "sound_mood"}
+    return compile_timeline(_story(), _finish(motion=list(motion), **fin), WORDS, CLIPS, FPS, idx or _synth_idx(), sound_mood=kw.get("sound_mood"))
+
+
+def _cues(tl):
+    return [a for a in tl.audio if a.id.startswith("cue_")]
+
+
+def test_the_kit_and_the_engine_share_one_cue_table():
+    import re
+    from pathlib import Path
+
+    from reel.sfx_synth import ROLES
+
+    src = (Path(config.REPO_ROOT) / "renderer" / "src" / "kit" / "cues.ts").read_text()
+    lit = re.search(r"export const KIT = (\{.*?\}) as const;", src, re.S).group(1)
+    assert json.loads(lit) == mo.cues_json()
+    assert set(mo.CUES) == set(mo.KINDS) - mo.CAPTION_KINDS  # every drawn kind makes a sound
+    assert {r for v in mo.CUES.values() for r, _a, _ms in v} <= set(ROLES) and set(mo.CUE_GAIN_DB) == set(ROLES)
+    assert {a for v in mo.CUES.values() for _r, a, _ms in v} <= {"start", "reveal", "last_reveal", "dock"}
+
+
+def test_motion_cues_land_on_the_kit_frames_and_notes_rise_through_a_list():
+    tl = _cued([STACK, TILES])
+    stack, tiles = tl.motion
+    cues = _cues(tl)
+    assert all(c.role == "sfx" and tl.assets[c.asset].kind.value == "sfx" and tl.assets[c.asset].license == "owned" for c in cues)
+    at = {c.id: (c.at_f, c.asset) for c in cues}
+    ms = lambda v: tb.us_to_frame(v * 1000, FPS)  # noqa: E731
+    assert at["cue_m1_0"] == (stack.reveal_f[-1], "syn_reflective_land_0")  # the key word slams in
+    notes = [at[c][1] for c in sorted(at) if at[c][1].startswith("syn_reflective_note")]
+    assert notes == ["syn_reflective_note_4", "syn_reflective_note_3", "syn_reflective_note_2"]  # 659 → 784 → 880 Hz: rising
+    assert sorted(f for f, a in at.values() if "note" in a) == tiles.reveal_f
+    assert sorted(f for f, a in at.values() if "whoosh" in a) == [d + ms(200) for d in tiles.dock_f]
+    whooshes = [a for f, a in sorted(at.values()) if "whoosh" in a]
+    assert whooshes == ["syn_reflective_whoosh_0", "syn_reflective_whoosh_1", "syn_reflective_whoosh_0"]  # variants in turn
+    assert [c.gain_db for c in cues if "land" in c.asset] == [mo.CUE_GAIN_DB["land"]]
+    # the style's mood picks the palette; no palette on this machine (or no motion): no cues
+    assert {c.asset.split("_")[1] for c in _cues(_cued([STACK, TILES], sound_mood="energetic"))} == {"energetic"}
+    assert _cues(_cued([STACK, TILES], idx=_synth_idx(moods=("energetic",)))) == []  # default reflective, not installed
+    assert _cues(_cued([])) == [] and _cued([]).audio == _cued([], idx=IDX).audio
+    # the licence gate's refusals hold for cues
+    assert "syn_reflective_land_0" not in {c.asset for c in _cues(_cued([STACK], idx=_synth_idx(refused=["syn_reflective_land_0"])))}
+
+
+def test_a_cue_near_an_editor_sfx_is_dropped():
+    from reel.schemas.plan import SfxAnchor, SfxCue
+
+    base = _cued([TILES])
+    second = base.motion[0].reveal_f[1]
+    word = 23  # the second tile's reveal word: the Editor put a sound on it
+    sfx = [SfxCue(id="s01", sfx="whoosh_01", anchor=SfxAnchor.word, item="k02", word=word, gain_db=-12, reason="r")]
+    tl = _cued([TILES], sfx=sfx)
+    notes = sorted(a.at_f for a in _cues(tl) if "note" in a.asset)
+    assert second not in notes and len(notes) == 2 and any(a.id == "s01" for a in tl.audio)
+    assert len(_cues(tl)) == len(_cues(base)) - 1
+    # the rule is anchor to anchor, CUE_CLASH_F frames either side: further away, both sound
+    from reel.compile import motion_cues
+
+    ev = base.motion[0]
+    pal = _synth_idx().sfx
+    for gap, kept in ((mo.CUE_CLASH_F, False), (mo.CUE_CLASH_F + 1, True)):
+        out = motion_cues([ev], pal, "reflective", [ev.reveal_f[0] + gap], FPS, base.duration_f)
+        assert (ev.reveal_f[0] in [f for _i, _a, f, _g in out]) is kept
+    # two cues of the motion track that close: the later one is dropped
+    a = ev.model_copy(update={"id": "a"})
+    b = ev.model_copy(update={"id": "b", "reveal_f": [f + 2 for f in ev.reveal_f], "dock_f": [f + 2 for f in ev.dock_f]})
+    out = motion_cues([a, b], pal, "reflective", [], FPS, base.duration_f)
+    assert not any(c.startswith("cue_b_") for c, *_ in out)
+
+
+def test_the_house_style_sound_mood_reaches_compile_and_its_hash(tmp_path, monkeypatch):
+    from reel.runner import StageContext
+    from reel.stages import edit
+    from reel.workspace import Workspace
+
+    with pytest.raises(ValueError):
+        styles.Style(name="x", sound_mood="loud")
+    assert "sound_mood" not in styles.LOCKABLE  # the engine places the cues: nothing in a plan can depart from it
+    monkeypatch.setenv("REEL_CONFIG_DIR", str(tmp_path / "cfg"))
+    ws = Workspace.create(tmp_path / "ws")
+    brief = tmp_path / "brief.json"
+    brief.write_text(json.dumps({"project": "p"}))
+    ctx = StageContext(ws=ws, options={"brief": str(brief)})
+    plain = edit._compile_hash(ctx)
+    assert edit._sound_mood_key(ctx) == {}  # no style: no key, old hashes unchanged
+    styles.save(styles.Style(name="moody", sound_mood="energetic"))
+    styles.save(styles.Style(name="quiet"))
+    brief.write_text(json.dumps({"project": "p", "style": "quiet"}))
+    assert edit._compile_hash(ctx) == plain  # a style without a mood: unchanged
+    brief.write_text(json.dumps({"project": "p", "style": "moody"}))
+    assert edit._sound_mood_key(ctx) == {"sound_mood": "energetic"} and edit._compile_hash(ctx) != plain
 
 
 # ------------------------------------------------------------------ rediff, props, preview
@@ -249,6 +425,13 @@ def test_a_good_motion_track_validates():
     assert not errors(issues), issues
 
 
+@pytest.mark.parametrize("motion", [[ICON, MARK, ORBIT], [ICON, MARK, BURST.model_copy(update={"band": MotionBand.lower, "from_word": 25, "to_word": 26})],
+                                    [STACK, ON_STACK, TRAIL], [ORBIT.model_copy(update={"style": "face", "text": ""})]])
+def test_part_b_kinds_validate(motion):
+    issues = validate_finish(_finish(motion=motion), _story(), WORDS, IDX)
+    assert not errors(issues), issues
+
+
 @pytest.mark.parametrize("motion, code", [
     ([STACK, STACK.model_copy(update={"band": MotionBand.lower, "from_word": 12, "to_word": 13})], "duplicate_id"),
     ([_m("x", "kinetic_stack", "k09", 8, 9, text="A")], "unknown_item"),
@@ -266,7 +449,27 @@ def test_a_good_motion_track_validates():
     ([STACK.model_copy(update={"band": MotionBand.behind_head})], "motion_band_unavailable"),
     ([TILES.model_copy(update={"band": MotionBand.upper})], "motion_band"),
     ([STACK.model_copy(update={"style": "wobble"})], "bad_style"),
-    ([_m("i1", "icon_pop", "k02", 19, 20, icon="lucide:clock")], "motion_not_drawn"),
+    ([ICON.model_copy(update={"icon": "lucide:no-such-icon"})], "unknown_icon"),
+    ([ICON.model_copy(update={"icon": "fontawesome:clock"})], "unknown_icon"),
+    ([ICON.model_copy(update={"icon": ""})], "motion_needs_icon"),
+    ([ICON.model_copy(update={"text": "four words of label"})], "motion_text"),
+    ([MARK.model_copy(update={"text": ""})], "motion_text"),
+    ([MARK.model_copy(update={"mark": "scribble"})], "bad_mark"),
+    ([ORBIT.model_copy(update={"items": ["lucide:clock"] * 7})], "motion_items"),
+    ([ORBIT.model_copy(update={"items": ["lucide:clock", "nope:x"]})], "unknown_icon"),
+    ([ORBIT.model_copy(update={"text": ""})], "motion_text"),
+    ([ORBIT.model_copy(update={"icon": "lucide:clock"})], "orbit_icon_field"),
+    ([ORBIT.model_copy(update={"items": [], "count": 20})], "out_of_range"),
+    ([ORBIT.model_copy(update={"style": "face"})], "motion_text"),
+    ([ORBIT.model_copy(update={"style": "face", "text": "", "band": MotionBand.lower})], "motion_band"),
+    ([ORBIT.model_copy(update={"style": "spin"})], "bad_style"),
+    ([TRAIL.model_copy(update={"reveal_words": [11, 12]})], "reveal_count"),
+    ([TRAIL.model_copy(update={"text": "one two three four five"})], "motion_text"),
+    ([BURST.model_copy(update={"count": 2})], "out_of_range"),
+    ([BURST.model_copy(update={"icon": "lucide:nope"})], "unknown_icon"),
+    ([BURST.model_copy(update={"text": "three centre words"})], "motion_text"),
+    ([TRAIL, ORBIT], "motion_too_often"),  # path_trail is a designed accent too
+    ([STACK, MARK.model_copy(update={"item": "k01", "from_word": 9, "to_word": 9, "text": "money", "band": MotionBand.center})], "motion_band_clash"),
     ([SWAP.model_copy(update={"face": "comic"})], "bad_face"),
     ([SWAP.model_copy(update={"to_word": 21})], "keyword_swap_one_word"),
     ([SWAP.model_copy(update={"color_role": "loud"})], "bad_color_role"),
@@ -302,6 +505,14 @@ def test_motion_text_with_an_unconfirmed_name_is_refused():
     assert entry["motion"] == ["m1"]
 
 
+def test_a_keyword_swap_under_a_stack_that_hides_the_captions_is_a_warning():
+    swap = SWAP.model_copy(update={"item": "k01", "from_word": 9, "to_word": 9})  # "trick", under the stack (8–9)
+    issues = validate_finish(_finish(motion=[STACK, swap]), _story(), WORDS, IDX)
+    assert [i.severity for i in issues if i.code == "keyword_swap_hidden"] == ["warning"]
+    shown = validate_finish(_finish(motion=[STACK.model_copy(update={"hide_caption": False}), swap]), _story(), WORDS, IDX)
+    assert "keyword_swap_hidden" not in {i.code for i in shown}
+
+
 def test_kinetic_stack_without_hide_caption_is_a_warning():
     issues = validate_finish(_finish(motion=[STACK.model_copy(update={"hide_caption": False})]), _story(), WORDS, IDX)
     assert [i.severity for i in issues if i.code == "motion_caption_repeat"] == ["warning"]
@@ -323,7 +534,7 @@ def test_finish_pack_describes_each_drawn_kind():
     src = inspect.getsource(decide.finish_pack)
     for kind in sorted(mo.DRAWN):
         assert sum(f"`{kind}`" in ln for ln in src.splitlines()) == 1, kind
-    assert "`motion`" in src and "not available yet" in src
+    assert "`motion`" in src and "not available yet" not in src and "designed accent" in src
 
 
 # ------------------------------------------------------------------ QA
