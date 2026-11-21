@@ -140,3 +140,20 @@ M1 and M3 are code with tests. M2, M4 and M5 are judged by the owner on the gold
 | Sound fatigue | At most one cue per 1.5 s outside the hook; intensity follows the beat; palette by mood |
 | Cost and time | The composition is one finish-pass output (more tokens, same call); stills and alpha checks are local renders. Budget ≤ $2.5 and ≤ 30 min per reel |
 | Licence of borrowed kit pieces | Each piece passes the licence registry before it ships, like assets |
+
+## 6. Lead review: required additions (2026-11-21)
+
+1. **Sandbox enforced by the tools, not by text scanning.**
+   - The import allowlist (`remotion`, `@remotion/*` packages we vet, `./kit`) is enforced in the bundler's resolve config, so any other import fails to bundle.
+   - Generated compositions render with the network blocked: no outbound requests from Chromium, and assets only from the project's served folder.
+   - A scan of the source for `fetch`, `eval`, `Function(` and `import(` stays as an early, cheap rejection.
+2. **A new ADR, written before M2:** "Claude may write render code for the motion layer only".
+   - It supersedes the rule that Claude only picks from menus, *for the overlay motion layer*.
+   - The cut, audio, captions, QA and delivery stay declarative.
+   - It records the sandbox, the fallback and the checks above as conditions.
+3. **Licence gate on new pieces.**
+   - The `@remotion/*` add-ons are covered by the existing Remotion licence; confirm each package anyway.
+   - Code borrowed from the open libraries (Onda, SwiftClip, RVE, Remocn) gets a registry entry first.
+   - MMAudio needs both its code licence and its **weights** licence checked before it is used at all.
+4. **Known bug to fix in M1:** a picture-only render (`finish_audio=False`) crashes when the timeline has music or SFX, because ffmpeg rejects an unconnected input. Add a test.
+5. **Remotion upgrade:** pin the exact version (4.0.543, as the skills describe). Upgrading changes the render fingerprint, so every project re-renders once.
