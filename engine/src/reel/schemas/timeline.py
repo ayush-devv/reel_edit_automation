@@ -293,6 +293,11 @@ class SceneEvent(_Strict):
     accent: str = owned("ffmpeg", default="#FFD400")
     words: list[SceneWord] = owned("ffmpeg", default_factory=list)
     index: int = owned("ffmpeg", default=0)  # its place among the reel's scenes (layout variety: alternating sides, drift)
+    # custom_scene (reel.design): the hash of the scene's own code (design/<id>.tsx), the reel's look and the icons it was
+    # given. All three are part of the pixels, so they are part of the file's name. Left out for kit scenes
+    code: str = owned("ffmpeg", default="", exclude_if=_empty)
+    look: dict = owned("ffmpeg", default_factory=dict, exclude_if=_empty)
+    icons: list[str] = owned("ffmpeg", default_factory=list, exclude_if=_empty)
 
 
 class Timeline(_Strict):

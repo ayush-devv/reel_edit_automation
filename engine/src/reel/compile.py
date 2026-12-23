@@ -915,7 +915,7 @@ def mark_target(m, motion: list, story: StoryPlan) -> tuple[object, int] | None:
 
 
 def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, editor_f: list[int], fps: Fraction,
-                total: int, speech_lufs: float | None = None) -> list[tuple[str, str, int, float]]:
+                total: int, speech_lufs: float | None = None, extra: list[tuple[str, str, int]] | None = None) -> list[tuple[str, str, int, float]]:
     """(clip id, sfx asset id, anchor frame, gain dB) for every motion event's cues (reel.motion.CUES), in time order.
 
     Sounds come from the synthesised palette of `mood` (index tags mood:/role:; reel.sfx_synth): the n-th tile of a
@@ -926,7 +926,7 @@ def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, edit
     from reel.library import sfx_palettes
 
     pal = sfx_palettes(sfx).get(mood) or {}
-    if not events or not pal:
+    if not (events or extra) or not pal:
         return []
     ms = lambda v: tb.us_to_frame(v * 1000, fps)  # noqa: E731
     wanted: list[tuple[int, int, str, str, int]] = []  # (frame, order, clip id, role, note step)
@@ -938,6 +938,12 @@ def motion_cues(events: list[MotionEvent], sfx: dict[str, dict], mood: str, edit
         for k, (role, f, n) in enumerate(sorted(cues, key=lambda c: c[1])):
             if 0 <= f < total:
                 wanted.append((f, len(wanted), f"cue_{ev.id}_{k}", role, n))
+    notes: dict[str, int] = {}
+    for sid, role, f in sorted(extra or [], key=lambda c: c[2]):  # a directed scene's own cues (design_cues); notes rise per scene
+        if 0 <= f < total:
+            n = notes.get(sid, 0) if role == "note" else 0
+            notes[sid] = n + (role == "note")
+            wanted.append((f, len(wanted), f"cue_{sid}_d{len(wanted)}", role, n))
     out, kept, used = [], list(editor_f), {}
     for f, _o, cid, role, n in sorted(wanted):
         choices = pal.get(role) or []
@@ -1023,8 +1029,8 @@ def clip_to_scenes(events: list, designed: list) -> list:
 
 
 def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, total: int, accent: str,
-                 base_color: str, cutaways: list[tuple[int, int]], cuts: list[int], word_fixes: dict | None, script: str
-                 ) -> list:
+                 base_color: str, cutaways: list[tuple[int, int]], cuts: list[int], word_fixes: dict | None, script: str,
+                 design: dict | None = None) -> list:
     """FinishPlan.scenes → SceneEvents on output frames. Frames come from the words like the motion track's; edges then:
     - a scene starting ≤ BROLL_SNAP_F frames after a base cut starts on it (no speaker flash before it);
     - a speaker sliver shorter than scene_kit.GAP_MERGE_F before the next cutaway (scene or full b-roll) is covered: the
@@ -1081,7 +1087,7 @@ def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word
             continue
         span = [i for iid in ids for i in range(items[iid].word_start, items[iid].word_end + 1)]
         span = span[span.index(s.from_word):span.index(s.to_word) + 1] if s.from_word in span and s.to_word in span else []
-        keys = [_bare(t) for t in mo.stack_words(s.text)] if s.kind.value in ("type_scene", "quote_scene") else []
+        keys = [_bare(t) for t in mo.stack_words(s.text)] if s.kind.value in ("type_scene", "quote_scene", scene_kit.CUSTOM) else []
         ws, k = [], 0
         for i in span:
             w = by.get(i)
@@ -1099,16 +1105,51 @@ def scene_events(finish: FinishPlan, story: StoryPlan, by: dict[int, Word], word
                 w = by[i]
                 ws.append(SceneWord(text=caption_text(_fixed(w, w, word_fixes), script), f=f - start, end_f=max(1, e - start), key=False))
             ws.sort(key=lambda x: x.f)
-        if s.kind.value in ("list_scene", "icon_scene"):
+        kind, extra = s.kind.value, {}
+        if kind == scene_kit.CUSTOM:
+            # the scene's own code, look and icons come from the design stage (design/manifest.json). `design` None = the
+            # provisional compile the design stage itself runs (the scene keeps its kind, no code yet); a scene whose design
+            # failed, or was never made, falls back to the kit's type_scene of its key words: a reel never fails on design
+            made = ((design or {}).get("scenes") or {}).get(s.id) or {}
+            if design is not None and made.get("status") != "ok":
+                kind = "type_scene"
+            elif design is not None:
+                extra = {"code": made["sha"], "look": dict(design.get("look") or {}), "icons": list(made.get("icons") or [])}
+        if kind in ("list_scene", "icon_scene") or (kind == scene_kit.CUSTOM and s.reveal_words):
             reveal = [max(0, frame(w) - start) for w in s.reveal_words]
-        elif s.kind.value == "stat_scene":
+        elif kind == "stat_scene":
             reveal = [count_f]
         else:
             reveal = [w.f for w in ws if w.key]
-        events.append(SceneEvent(id=s.id, kind=s.kind.value, start_f=start, end_f=end, asset=f"{scene_kit.ASSET_PREFIX}{s.id}", text=s.text.strip(),
+        events.append(SceneEvent(id=s.id, kind=kind, start_f=start, end_f=end, asset=f"{scene_kit.ASSET_PREFIX}{s.id}", text=s.text.strip(),
                                  items=[x.strip() for x in s.items], reveal_f=reveal, value=s.value, count_f=count_f, style=s.style or "dark",
-                                 color=mo.color_of(s.color_role or "answer", accent, base_color), accent=accent, words=ws, index=len(events)))
+                                 color=mo.color_of(s.color_role or "answer", accent, base_color), accent=accent, words=ws, index=len(events), **extra))
     return events
+
+
+def design_cues(designed: list, design: dict | None, fps: Fraction) -> list[tuple[str, str, int]]:
+    """(scene id, role, absolute frame) for every sound cue a directed scene's designer asked for (design/manifest.json:
+    `cues` = [{role, at, nth, offset_ms}], `at` = "start" or a word said in the scene). Resolved against the scene's words
+    as compiled, so a re-timed cut moves the sound with the move it belongs to."""
+    from reel import scene_kit
+
+    out = []
+    for ev in designed:
+        if ev.kind != scene_kit.CUSTOM:
+            continue
+        for c in (((design or {}).get("scenes") or {}).get(ev.id) or {}).get("cues") or []:
+            if c.get("role") not in mo.CUE_UNDER_SPEECH_DB:
+                continue
+            at = str(c.get("at") or "start")
+            if at == "start":
+                f = 0
+            else:
+                hits = [w.f for w in ev.words if _bare(w.text) == _bare(at)]
+                if not hits:
+                    continue
+                f = hits[min(int(c.get("nth") or 0), len(hits) - 1)]
+            out.append((ev.id, c["role"], ev.start_f + f + tb.us_to_frame(int(c.get("offset_ms") or 0) * 1000, fps)))
+    return out
 
 
 def speech_regions(story: StoryPlan, by: dict[int, Word], word_out_frame, fps: Fraction, merge_us: int = 300_000) -> list[list[int]]:
@@ -1146,6 +1187,7 @@ def compile_timeline(
     scene_cuts: dict[str, list[int]] | None = None,
     levels: dict[str, Levels] | None = None,
     sound_mood: str | None = None,
+    design: dict | None = None,
 ) -> Timeline:
     """Brand kit (family lock + tokens) overrides the Editor's caption choices (ADR-0017). `levels` (per-clip sound
     level envelopes, reel.boundaries) move every real cut edge onto a quiet point; None keeps the edges as computed.
@@ -1444,7 +1486,7 @@ def compile_timeline(
         # camera changes inside a base shot are picture cuts too: a scene starting 5 frames after the source cut to another
         # camera left those frames of the other person showing (trial reel 3, a Reviewer major); the scene snaps onto them
         base_cuts = sorted(set(base_cuts) | set(camera_cuts(video, scene_cuts, fps)))
-        designed = scene_events(finish, story, by, word_out_frame, fps, total, accent, base_color, full_broll, base_cuts, word_fixes, cap_script)
+        designed = scene_events(finish, story, by, word_out_frame, fps, total, accent, base_color, full_broll, base_cuts, word_fixes, cap_script, design)
         for ev in designed:
             s = next(x for x in finish.scenes if x.id == ev.id)
             assets[ev.asset] = Asset(id=ev.asset, kind=AssetKind.video, uri="", duration_us=tb.frame_to_us(ev.end_f - ev.start_f, fps),
@@ -1478,7 +1520,8 @@ def compile_timeline(
     speech = mo.speech_stem_lufs([(levels[c].speech_db, s) for c, s in used_s.items() if levels and c in levels])
     cue_events = motion + [MotionEvent(id=ev.id, kind=ev.kind, start_f=ev.start_f, end_f=ev.end_f, band="center",  # scenes cue like the kit
                                        reveal_f=[ev.start_f + r for r in ev.reveal_f]) for ev in designed]
-    for clip_id, asset_id, at_f, gain in motion_cues(cue_events, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech):
+    for clip_id, asset_id, at_f, gain in motion_cues(cue_events, allowed, sound_mood or mo.DEFAULT_MOOD, editor_sfx_f, fps, total, speech,
+                                                     extra=design_cues(designed, design, fps)):
         place_sfx(clip_id, asset_id, at_f, gain)
 
     return scene_assets(Timeline(

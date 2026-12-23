@@ -1,0 +1,31 @@
+{
+ "name": "directed",
+ "description": "The directed edit: every line that leaves the speaker gets a scene designed and animated for that one line (a picture of the idea: an object, a mechanism, a mock-up, a diagram, a metaphor in motion), inside one art-directed look for the whole reel. The Editor writes the idea per line; an Art Director sets the look and the shot scripts; a Scene Designer codes each scene; a Critic judges the rendered frames and sends weak ones back. Coverage-first rhythm (the speaker for the hook, turns and the payoff; everything else is shown). Needs the transcript only. Costs more than a kit style (about one design call per scene plus two reviews).",
+ "directed": true,
+ "transitions": ["whip", "zoom", "light_leak", "zoom_blur"],
+ "fx_max": {"whip": 2, "zoom_blur": 1, "light_leak": 1, "backdrop": 0, "cutout": 0},
+ "graphic_kinds": ["cta_card", "kinetic_stack", "keyword_swap", "icon_pop", "mark"],
+ "sound_mood": "energetic",
+ "hook_title": "none",
+ "punch_in": "instant",
+ "punch_in_max_scale": 1.2,
+ "max_speaker_share": 0.45,
+ "max_talking_head_s": 4.5,
+ "min_cuts_per_min": 14,
+ "creative_review": true,
+ "editor_rules": [
+  "Make a beat map first: the hook, each idea, the turn and the payoff. Then decide the picture for every line (the coverage list) before placing anything else.",
+  "Picture first: the speaker carries the hook's first 1.5–3 s, the emotional beats, the turns and the payoff, never more than 4.5 s at a time. Every other line is SHOWN by a custom_scene (or a frame-checked b-roll when the menu really has the concrete thing).",
+  "Direct, don't caption. For each scene write `concept` as a director would brief a motion designer: the PICTURE (what the viewer sees: a thing, a place, a mechanism, a screen or object mock-up, a diagram that moves, a visual metaphor) and WHAT HAPPENS ON WHICH WORD. The words of the line in big type are not a concept. Ask of every line: if the sound were off, what image would still say this?",
+  "Prefer fewer, richer scenes: one picture that develops across 3–7 s (use to_item to run across lines of one thought) beats three 1.5 s scenes. Aim for scenes of 2.5 s or more; a line too short for a scene stays on the speaker with one motion element.",
+  "One film: let the scenes share a world (the Art Director will set one palette and one motif). Vary the pictures (never two scenes with the same idea in a row), and call back an earlier picture at the payoff when the script does.",
+  "Kit scenes only when exactly right: list_scene for a plain recap of numbered points; stat_scene never (a number worth showing deserves a custom_scene built around it).",
+  "On the speaker's lines (motion is drawn only there): at most one element per line: a kinetic_stack of the line's 1–3 key words, a keyword_swap, an icon_pop on a spoken noun, or a mark. Leave some speaker lines clean: the scenes carry the design.",
+  "Transitions: the cut into and out of a scene is the picture change, so no designed transition there; at most one designed whip or zoom_blur between two speaker shots (into the payoff).",
+  "Sound comes from the picture (each scene's designer places its own cues; the engine adds the whoosh into every scene): don't add SFX for scenes or motion. Editor SFX only on a cut or an event nothing on screen moves for.",
+  "Said → concept: 'the pursuit of pleasure is not the secret to happiness' → a neon sign PLEASURE glowing in a dark room; it flickers on 'not' and dies; a thin warm line of light draws the word 'happiness' beneath it.",
+  "Said → concept: 'the three macronutrients of happiness are enjoyment, satisfaction and meaning' → a nutrition-facts label, as on a food packet, titled HAPPINESS; its three rows fill in one by one (ENJOYMENT, SATISFACTION, MEANING) as each is said, each with a bar that fills.",
+  "Said → concept: 'you keep scrolling and feel worse' → a phone outline with a feed of blank cards racing upward; a mood dial beside it sinks from green to red as the feed speeds up; on 'worse' the feed freezes and the needle hits the bottom.",
+  "Said → concept: 'it took me ten years to learn this' → a calendar's pages tearing away in a blur while a year counter climbs 1 → 10, landing hard on 'ten'; the last page holds one handwritten word."
+ ]
+}

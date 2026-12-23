@@ -75,6 +75,9 @@ class Style(BaseModel):
     # shows the speaker more than `max_speaker_share` of the time or longer than `max_talking_head_s` in one stretch, or
     # cuts less than `min_cuts_per_min`. Unset (the default) = no coverage rules, no scenes offered
     max_speaker_share: float | None = None  # 0–1
+    # directed (reel.design, docs/architecture/directed-edit.md): the Editor may ask for `custom_scene`s, each designed and
+    # coded for its one line by the Scene Designer; kit scenes stay available as the plain alternative
+    directed: bool = False
     max_talking_head_s: float | None = None  # seconds
     min_cuts_per_min: float | None = None
     # the Reviewer also writes creative taste notes against this style and the decoded references (never auto-fixed)

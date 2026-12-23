@@ -1537,7 +1537,13 @@ def validate_scenes(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
                                     "Start it after the opening line, or drop the hook title."))
         said = [_bare(by[i].text) for i in span if i in by and not by[i].filler]
         key = [_bare(t) for t in mo.stack_words(s.text)]
-        if kind in ("type_scene", "quote_scene"):
+        if kind == scene_kit.CUSTOM and len(s.concept.strip()) < 30:
+            issues.append(Issue("scene_concept", f"{path}.concept", "A custom_scene needs its visual idea in `concept`.",
+                                "Say in 1–3 sentences what the viewer SEES while the line is said (a thing, a metaphor, a mock-up, a diagram "
+                                "in motion) and what happens on which word. Not 'big text of the line'."))
+        if kind != scene_kit.CUSTOM and s.concept.strip():
+            issues.append(Issue("concept_unused", f"{path}.concept", f"{kind} is a kit scene: it takes no concept.", "Set concept \"\", or make it a custom_scene."))
+        if kind in ("type_scene", "quote_scene", scene_kit.CUSTOM):
             if not 1 <= len(key) <= scene_kit.KEY_MAX_WORDS:
                 issues.append(Issue("scene_text", f"{path}.text", f"{kind} has {len(key)} key words.",
                                     f"Give 1–{scene_kit.KEY_MAX_WORDS} key words, exactly as said in the span (the scene shows every word said anyway)."))
@@ -1578,6 +1584,15 @@ def validate_scenes(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
                                     "from_word and to_word.", "Use words inside the scene's span."))
             elif any(at[a] >= at[b] for a, b in zip(s.reveal_words, s.reveal_words[1:])):
                 issues.append(Issue("reveal_order", f"{path}.reveal_words", "Reveal words are not in spoken order.", "List them in the order they are said."))
+        elif kind == scene_kit.CUSTOM:  # optional beats: the words the scene's moves land on, in spoken order
+            at = {w: k for k, w in enumerate(span)}
+            if any(w not in at for w in s.reveal_words):
+                issues.append(Issue("reveal_outside_span", f"{path}.reveal_words", f"Beat word(s) {[w for w in s.reveal_words if w not in at]} are not between "
+                                    "from_word and to_word.", "Use words inside the scene's span, or []."))
+            elif any(at[a] >= at[b] for a, b in zip(s.reveal_words, s.reveal_words[1:])):
+                issues.append(Issue("reveal_order", f"{path}.reveal_words", "Beat words are not in spoken order.", "List them in the order they are said."))
+            if s.items:
+                issues.append(Issue("items_unused", f"{path}.items", "A custom_scene takes no items (describe the picture in `concept`).", "Set items []."))
         elif s.reveal_words:
             issues.append(Issue("reveal_unused", f"{path}.reveal_words", f"{kind} takes no reveal words (its key words reveal as they are said).", "Set reveal_words []."))
         if kind == "stat_scene":
@@ -1600,7 +1615,7 @@ def validate_scenes(fin: FinishPlan, story: StoryPlan, words: WordTable, idx: In
     run, prev = 1, None
     for _s0, _s1, n in spans:
         k = fin.scenes[n].kind.value
-        run = run + 1 if k == prev else 1
+        run = run + 1 if k == prev and k != scene_kit.CUSTOM else 1  # custom scenes are each their own design
         prev = k
         if run > scene_kit.SAME_KIND_RUN:
             issues.append(Issue("scene_repeat", f"scenes[{n}].kind", f"{run} {k}s in a row look templated.",

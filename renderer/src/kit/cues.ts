@@ -15,7 +15,8 @@ export const KIT = {
     "list_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "note", "at": "reveal", "ms": 0}],
     "icon_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "tick", "at": "reveal", "ms": 0}],
     "stat_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "land", "at": "last_reveal", "ms": 0}, {"role": "sparkle", "at": "last_reveal", "ms": 200}],
-    "quote_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "scratch", "at": "reveal", "ms": 0}]
+    "quote_scene": [{"role": "whoosh", "at": "start", "ms": 0}, {"role": "scratch", "at": "reveal", "ms": 0}],
+    "custom_scene": []
   }
 } as const;
 

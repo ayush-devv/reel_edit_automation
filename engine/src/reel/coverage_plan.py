@@ -65,9 +65,27 @@ def scene_lines(style) -> list[str]:
         "three different reels), `color_role` "
         "answer | problem | neutral for the key words. Never three scenes of one kind in a row. Nothing else draws over a scene (no motion, graphic, "
         "b-roll, effect, cut-out); no transition at a cut a scene covers or touches. The engine adds the sound (a whoosh in, a note per point …).",
+        *(_directed_lines() if getattr(style, "directed", False) else
+          ["  `custom_scene` is not offered in this style."]),
         "- In this style a `kinetic_stack` on a speaker line holds at most 20 characters (one big line); a longer key phrase is a type_scene.",
         "- **Coverage** (`coverage`): one entry per story item, in order: `source` speaker | scene | broll | backdrop_card | pip and `shown_by` = "
         "the ids that show it ([] for speaker). Decide it first, then place the scenes and b-roll.",
+    ]
+
+
+def _directed_lines() -> list[str]:
+    return [
+        f"  - **`custom_scene`** (this style's default, {scene_kit.MIN_US / 1e6:.0f}–{scene_kit.MAX_US[scene_kit.CUSTOM] / 1e6:.0f} s): a scene DESIGNED AND ANIMATED FOR THIS ONE LINE by a "
+        "motion designer who reads your `concept`. `concept` = the picture, in 1–3 sentences: WHAT THE VIEWER SEES (a thing, a place, a "
+        "mechanism, a mock-up of a screen or object, a diagram that moves, a visual metaphor) and what happens ON WHICH WORD. Think like a "
+        "director, not a captioner: “a slot machine's three reels spin and stop on PLEASURE · PLEASURE · REHAB as he says ‘rehab’; the "
+        "machine's lights die” — not “the words PLEASURE and REHAB in big type”. Anything that can be drawn with shapes, type, light, "
+        "icons and motion is possible; photographs and footage are not (that is b-roll). `text` = the 1–4 key words said in the span (they "
+        "must appear in the scene); `reveal_words` = the words its main moves land on, in order (or []); `items` [] and `value` 0; `style` / "
+        "`color_role` \"\" (the Art Director sets one look for the whole reel).",
+        "  Use `custom_scene` for every scene unless a kit scene is exactly right (a plain numbered recap → list_scene). One idea per scene; "
+        "give consecutive scenes different pictures that could belong to one film (a shared world or motif beats five unrelated metaphors). "
+        "A scene may run across lines (`to_item`) when one picture carries them: fewer, richer scenes beat many thin ones.",
     ]
 
 

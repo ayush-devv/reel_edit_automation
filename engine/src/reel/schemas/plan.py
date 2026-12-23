@@ -344,6 +344,9 @@ class SceneKind(str, Enum):
     icon_scene = "icon_scene"  # 1–3 icons (items, Icon menu ids) popping on their nouns (reveal_words), with a label (text)
     stat_scene = "stat_scene"  # a spoken number (value, text = format with {n}) counting up on a ring, landing on to_word
     quote_scene = "quote_scene"  # the line set as a designed quote, its key words (text) marked as they are said
+    # directed styles only (reel.design): a scene DESIGNED AND CODED for this one line by the Scene Designer from `concept`;
+    # text = its 1–4 key words (said in the span: what the fallback type_scene shows if the design fails)
+    custom_scene = "custom_scene"
 
 
 class Scene(_Strict):
@@ -363,6 +366,9 @@ class Scene(_Strict):
     style: str  # background: dark | light | accent ("" = dark)
     color_role: str  # the key words' colour: answer | problem | neutral ("" = answer)
     reason: str
+    # custom_scene: the visual idea in 1–3 sentences: what the viewer SEES while the line is said (a thing, a metaphor, a
+    # mock-up, a diagram in motion), and what happens on which word. "" for every other kind (left out of the JSON)
+    concept: str = Field(default="", exclude_if=_zero)
 
 
 class CoverageSource(str, Enum):

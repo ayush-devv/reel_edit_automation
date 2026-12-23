@@ -294,7 +294,73 @@ def _compile_hash(ctx: StageContext) -> str:
                                                  "perception/faces.json", "perception/speakers.json")}
                        | {"assets": _assets_fp(), "brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json"),
                           "logo": _logo_source_fp(ctx), "code": _code_fp("compile", "adapt", "script", "boundaries", "motion", "fx"), "v": VERSION}
-                       | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx))
+                       | ({"levels": lv} if lv else {}) | _sound_mood_key(ctx) | _design_key(ctx))
+
+
+def _design_key(ctx: StageContext) -> dict:
+    """Directed scenes (reel.design): the manifest and every scene file join the compile hash only when a design exists
+    (old hashes unchanged)."""
+    d = ctx.ws.path("design")
+    if not (d / "manifest.json").exists():
+        return {}
+    return {"design": [file_fingerprint(d / "manifest.json"), *(file_fingerprint(f) for f in sorted(d.glob("*.tsx")))]}
+
+
+# ------------------------------------------------------------------ design (directed styles: a scene coded per line)
+
+
+def _custom_scenes(ctx: StageContext) -> list:
+    f = ctx.ws.path("plan", "finish.json")
+    if not f.exists():
+        return []
+    return [s for s in project.load_json_model(FinishPlan, f).scenes if s.kind.value == "custom_scene"]
+
+
+def _design_hash(ctx: StageContext) -> str:
+    from reel import design
+
+    if not _custom_scenes(ctx):  # nothing to design: the stage is a no-op whose hash never changes with the kit
+        return hash_inputs({"design": "none", "finish": _fp(ctx, "plan/finish.json")})
+    kit = sorted(p for p in (overlay.RENDERER_DIR / "src" / "studio").rglob("*") if p.is_file())
+    docs = [design.KIT_API, *sorted(design.EXAMPLES.glob("*.tsx"))] if design.EXAMPLES.is_dir() else [design.KIT_API]
+    return hash_inputs({"finish": _fp(ctx, "plan/finish.json"), "story": _fp(ctx, "plan/story.json"), "compile": _compile_hash_without_design(ctx),
+                        "personas": [file_fingerprint(p) for p in (design.AD_PERSONA, design.DESIGNER_PERSONA, design.CRITIC_PERSONA)],
+                        "kit": [file_fingerprint(p) for p in kit], "docs": [file_fingerprint(p) for p in docs if p.exists()],
+                        "code": _code_fp("design"), "retry": design.retry_token(ctx.ws.root), "model": design.MODEL, "rounds": [design.BUILD_FIXES, design.CRITIC_ROUNDS, design.PASS_SCORE]})
+
+
+def _compile_hash_without_design(ctx: StageContext) -> str:
+    """What the provisional timeline the designers work from depends on: the compile stage's inputs, minus the design."""
+    lv = boundaries.ensure_cache(ctx.ws.root)
+    return hash_inputs({f: _fp(ctx, f) for f in ("plan/story.json", "plan/finish.json", "perception/words.json", "perception/edges.json",
+                                                 "source/manifest.json", "perception/vad.json", "perception/scenes.json")}
+                       | {"brand": _opt_file(ctx.options.get("brand")), "proof": _fp(ctx, "qa/proof_confirmed.json")} | ({"levels": lv} if lv else {}))
+
+
+def _design(ctx: StageContext) -> dict:
+    from reel import design
+
+    inp = _inputs(ctx)
+    story = project.load_json_model(StoryPlan, ctx.ws.path("plan", "story.json"))
+    fin = project.load_json_model(FinishPlan, ctx.ws.path("plan", "finish.json"))
+    if not _custom_scenes(ctx):
+        atomic_write_json(ctx.ws.path("design", "manifest.json"), {"scenes": {}, "look": {}})
+        return {"scenes": 0}
+    tl, _adapted = compile_for(ctx, inp, story, fin, design=None)  # provisional: the frames the scenes are designed for
+    m = design.run(inp, tl, fin, story, _caller(ctx))
+    ok = [k for k, v in m["scenes"].items() if v.get("status") == "ok"]
+    failed = {k: v.get("error") for k, v in m["scenes"].items() if v.get("status") != "ok"}
+    return {"scenes": len(m["scenes"]), "designed": ok, "fell_back": failed, "calls": m.get("calls"), "cost_usd": m.get("cost_usd"),
+            "seconds": m.get("seconds"), "scores": {k: v.get("score") for k, v in m["scenes"].items()}}
+
+
+def _design_valid(ctx: StageContext) -> bool:
+    from reel import design
+
+    return design.load_manifest(ctx.ws.root) is not None
+
+
+DESIGN = Stage(name="design", input_hash=_design_hash, outputs=lambda ctx: [ctx.ws.path("design", "manifest.json")], run=_design, validate=_design_valid)
 
 
 def _sound_mood_key(ctx: StageContext) -> dict:
@@ -352,9 +418,18 @@ def _compile(ctx: StageContext) -> dict:
     return {"adapted_tokens": adapted, "proof_words": len(proof), **({"motion_moved": placed} if placed else {}), "caption_timing": tl.captions.timing if tl.captions else None, "frames": tl.duration_f, "fps": tl.fps, "clips": len(tl.video), "caption_pages": len(tl.captions.pages if tl.captions else [])}
 
 
-def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan, placed: list[str] | None = None) -> tuple[Timeline, list]:
+_FROM_WORKSPACE = object()
+
+
+def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan, placed: list[str] | None = None, design=_FROM_WORKSPACE) -> tuple[Timeline, list]:
     """A finish plan → the timeline the renderers read (brand overrides, proof fixes, caption adaptation). The compile
-    stage and the hook preview's alternative look both use it, so a preview is exactly what the full render would be."""
+    stage and the hook preview's alternative look both use it, so a preview is exactly what the full render would be.
+    `design`: the design stage's manifest (reel.design); by default the workspace's (a custom scene without a finished
+    design falls back to a kit scene). The design stage itself passes None: the provisional timeline it designs for."""
+    if design is _FROM_WORKSPACE:
+        from reel import design as design_mod
+
+        design = (design_mod.load_manifest(ctx.ws.root) or {}) if any(s.kind.value == "custom_scene" for s in fin.scenes) else None
     family, tokens = brief_mod.brand_caption_overrides(inp.brand)
     from reel.compile import expand_name_fixes
 
@@ -364,7 +439,7 @@ def compile_for(ctx: StageContext, inp, story: StoryPlan, fin: FinishPlan, place
     tl = compile_timeline(story, fin, inp.words, inp.clips, inp.fps, inp.idx, edges=inp.edges, brand_family=family, brand_tokens=tokens,
                           brand_look=inp.brand.look if inp.brand else None, word_fixes=fixes, brand_accent=accent, brand_logo=logo,
                           vad=inp.vad, scene_cuts=inp.scenes, levels=boundaries.load_all(ctx.ws.root, inp.clips) or None,
-                          sound_mood=inp.style.sound_mood if inp.style is not None else None)
+                          sound_mood=inp.style.sound_mood if inp.style is not None else None, design=design)
     from reel import adapt
 
     pal = _read_json(ctx, "perception", "palette.json") or {}
@@ -1046,4 +1121,4 @@ VARIANTS = Stage(name="variants", input_hash=_variants_hash,
                                       *(ctx.ws.path("export", "variants", f"reel_{n}.mp4") for n in _deliverables(ctx))],
                  run=_variants)
 
-STAGES = [STOCK, BROLL, REFERENCE, RUBRIC, STORY, FINISH, COMPILE, RENDER, OVERLAY, COMPOSITE, QA, COVER, COPY, PACKAGE, VARIANTS]
+STAGES = [STOCK, BROLL, REFERENCE, RUBRIC, STORY, FINISH, DESIGN, COMPILE, RENDER, OVERLAY, COMPOSITE, QA, COVER, COPY, PACKAGE, VARIANTS]

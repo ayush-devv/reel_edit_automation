@@ -160,6 +160,19 @@ def _cmd_share_server(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_scene_preview(args: argparse.Namespace) -> int:
+    from reel import design
+
+    try:
+        outs = design.preview(Path(args.scene), Path(args.props), Path(args.out), [int(x) for x in args.frames.split(",")] if args.frames else None)
+    except design.DesignError as exc:
+        print(f"error: {exc}")
+        return 2
+    for o in outs:
+        print(o)
+    return 0
+
+
 def _cmd_clean(args: argparse.Namespace) -> int:
     """Designed-scene renders (render/scenes/) the project's timeline no longer names. Lists them (dry run) unless --yes.
     Source media, mezzanine, plans, the timeline and the outputs are never touched."""
@@ -1012,6 +1025,13 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--write", action="store_true", help="with --refs: write knowledge/coverage_refs.json")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_coverage)
+
+    p = sub.add_parser("scene-preview", help="render judging stills of one directed scene file (studio kit development; hand-written scenes)")
+    p.add_argument("scene", help="the scene's .tsx file")
+    p.add_argument("--props", required=True, help="DirectedProps JSON (fps, width, height, duration_f, look, scene{id, words…})")
+    p.add_argument("--out", required=True, help="folder for the stills")
+    p.add_argument("--frames", help="comma-separated frames (default: arrival, key words, middle, end)")
+    p.set_defaults(func=_cmd_scene_preview)
 
     p = sub.add_parser("clean", help="delete designed-scene renders (render/scenes/) the current timeline no longer uses (dry run unless --yes)")
     p.add_argument("project", help="a project folder")

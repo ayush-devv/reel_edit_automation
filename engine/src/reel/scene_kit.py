@@ -25,7 +25,8 @@ from reel.workspace import atomic_write_json, tmp_path_for
 
 log = logging.getLogger(__name__)
 
-KINDS = ("type_scene", "list_scene", "icon_scene", "stat_scene", "quote_scene")
+CUSTOM = "custom_scene"  # a scene coded for this one line by the Scene Designer (reel.design); directed styles only
+KINDS = ("type_scene", "list_scene", "icon_scene", "stat_scene", "quote_scene", CUSTOM)
 STYLES = ("dark", "light", "accent")  # "" in a plan = dark
 COLOR_ROLES = ("answer", "problem", "neutral")
 KEY_MAX_WORDS = 4  # type_scene / quote_scene key words; icon_scene label
@@ -34,7 +35,8 @@ LIST_ITEM_MAX_CHARS = 22
 ICONS_MAX = 3
 TITLE_MAX_WORDS = 5
 MIN_US = 1_000_000  # a scene must be read: at least a second on screen …
-MAX_US = {"list_scene": 10_000_000, "type_scene": 6_500_000, "quote_scene": 7_000_000, "icon_scene": 6_500_000, "stat_scene": 6_500_000}
+MAX_US = {"list_scene": 10_000_000, "type_scene": 6_500_000, "quote_scene": 7_000_000, "icon_scene": 6_500_000, "stat_scene": 6_500_000,
+          CUSTOM: 9_000_000}
 HOOK_CLEAR_US = 1_000_000  # … and never in the reel's first second (the viewer meets the speaker first)
 LAST_REVEAL_HOLD_US = 900_000  # a list's last point / an icon scene's last icon stays at least this long after it pops
 GAP_MERGE_F = 12  # a speaker sliver shorter than this between two cutaways reads as a flash: the earlier cutaway runs on
@@ -137,11 +139,16 @@ def ensure(tl, root: Path) -> dict:
         bundle_dir = root / "render" / ".scene_bundle"
         bundle = None
         try:
-            bundle = _bundle(bundle_dir)
+            bundle = _bundle(bundle_dir) if any(ev.kind != CUSTOM for ev, _o, _s in todo) else None
         except Exception as exc:  # noqa: BLE001 — rendering from the entry file is slower, never wrong
             log.warning("scene bundle failed (%s); rendering each scene from the entry file", exc)
         for ev, out, stamp in todo:
-            took += render_one(props(ev, fps, tl.width, tl.height), out, bundle)
+            if ev.kind == CUSTOM:  # its own code, bundled by itself (reel.design); never a kit template
+                from reel import design
+
+                took += design.render_final(root, ev, props(ev, fps, tl.width, tl.height), out)
+            else:
+                took += render_one(props(ev, fps, tl.width, tl.height), out, bundle)
             atomic_write_json(stamp, {"renderer": fp, "id": ev.id, "kind": ev.kind})
         import shutil
 
